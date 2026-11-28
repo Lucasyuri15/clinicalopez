@@ -103,6 +103,39 @@ describe.skipIf(!hasDb)("RLS da cobrança: trocar a forma de atendimento (integr
         expect(changed?.priceCents).toBe(INSURANCE_CATALOG_CENTS);
       });
     });
+
+    it("devolução e pagamento já levado adiante por uma transferência viva não impedem a troca (atendimento realizado)", async () => {
+      await shared.run(async ({ tx, ids, as, asOwner, seed: s }) => {
+        await asOwner();
+        await tx.execute(sql`update public.appointments set status = 'done' where id = ${s.apParticularOfInsured}`);
+        // pagamento devolvido (inserido pelo dono: o gatilho de insert deixa passar quem não tem auth.uid)
+        await tx
+          .insert(appointmentPayments)
+          .values({
+            appointmentId: s.apParticularOfInsured,
+            amountCents: PRICE_CENTS,
+            method: "pix",
+            paidOn: "2026-11-01",
+            refundedOn: "2026-11-02",
+            refundedAt: new Date(),
+            refundedBy: ids.admin,
+          });
+        // pagamento com destino de transferência vivo: deixa de valer aqui
+        const [origin] = await ownerPay(tx, s.apParticularOfInsured);
+        await tx
+          .insert(appointmentPayments)
+          .values({
+            appointmentId: s.apTarget,
+            amountCents: PRICE_CENTS,
+            method: "pix",
+            paidOn: "2026-11-01",
+            transferredFrom: origin!.id,
+          });
+        await as(ids.reception);
+        const [changed] = await switchTo(tx, s.apParticularOfInsured, s.insuranceActive);
+        expect(changed).toEqual({ insuranceId: s.insuranceActive, priceCents: INSURANCE_CATALOG_CENTS });
+      });
+    });
   });
 
   describe("recusas (23514)", () => {
@@ -229,6 +262,23 @@ describe.skipIf(!hasDb)("RLS da cobrança: trocar a forma de atendimento (integr
         expect(
           await attempt(tx, (x) => x.delete(appointmentPrices).where(eq(appointmentPrices.appointmentId, s.apScheduled))),
         ).toBe("42501");
+      });
+    });
+  });
+
+  describe("ordem das travas", () => {
+    it("o gatilho de insert do pagamento toma a trava do atendimento ANTES de ler appointment_prices (e de appointments)", async () => {
+      await shared.run(async ({ tx, asOwner }) => {
+        await asOwner();
+        const [row] = await tx.execute<{ def: string }>(
+          sql`select pg_get_functiondef('app.appointment_payments_guard_insert()'::regprocedure) as def`,
+        );
+        const def = row!.def.replace(/--.*$/gm, ""); // sem os comentários
+        const lock = def.indexOf("pg_advisory_xact_lock");
+        expect(lock).toBeGreaterThan(-1);
+        expect(def.indexOf("pg_advisory_xact_lock", lock + 1)).toBe(-1);
+        expect(def.indexOf("appointment_prices")).toBeGreaterThan(lock);
+        expect(def.indexOf("public.appointments")).toBeGreaterThan(lock);
       });
     });
   });
