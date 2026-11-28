@@ -147,7 +147,7 @@ function AppointmentBody({
 
       {/* A cobrança só monta para a equipe: o papel é conferido aqui também, mesmo que um `charge` chegue por engano. */}
       {(role === "admin" || role === "reception") && charge && today ? (
-        <ChargeSection charge={charge} role={role} today={today} patientId={item.patientId} serviceId={item.serviceId} />
+        <ChargeSection charge={charge} role={role} today={today} patientId={item.patientId} serviceId={item.serviceId} status={item.status} />
       ) : null}
 
       {actions.statuses.length > 0 ? <StatusForm item={item} statuses={actions.statuses} onSaved={onDone} /> : null}

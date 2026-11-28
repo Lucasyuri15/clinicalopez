@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { AppointmentStatus } from "@/lib/appointments/status";
 import type { PaymentRecord } from "@/lib/billing/methods";
 import { chargeSituation, livePayment } from "@/lib/billing/situation";
 import { formatBRL } from "@/lib/money";
@@ -38,9 +39,10 @@ const payment = (over: Partial<PaymentRecord> = {}): PaymentRecord => ({
 });
 
 const particular = { insuranceId: null, insuranceName: null, priceCents: 15000 };
+const insurance = { insuranceId: "i1", insuranceName: "Saúde Fictícia", priceCents: 9000 };
 
 function charge(
-  status: "scheduled" | "done" | "cancelled",
+  status: AppointmentStatus,
   history: PaymentRecord[] = [],
   payer: Charge["payer"] = particular,
 ): Charge {
@@ -52,8 +54,8 @@ function charge(
   };
 }
 
-function renderSection(c: Charge, role: "admin" | "reception" = "reception") {
-  return render(<ChargeSection charge={c} role={role} today={TODAY} patientId="p" serviceId="s" />);
+function renderSection(c: Charge, role: "admin" | "reception" = "reception", status: AppointmentStatus = "scheduled") {
+  return render(<ChargeSection charge={c} role={role} today={TODAY} patientId="p" serviceId="s" status={status} />);
 }
 
 afterEach(cleanup);
@@ -126,10 +128,10 @@ describe("ChargeSection: o que mostra", () => {
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 
-  it("convênio: só 'Convênio NOME', sem ações de pagamento nem situação", () => {
-    renderSection(charge("scheduled", [], { insuranceId: "i1", insuranceName: "Saúde Fictícia", priceCents: 9000 }));
+  it("convênio: 'Convênio NOME', sem ações de pagamento nem situação (só Trocar forma)", () => {
+    renderSection(charge("scheduled", [], insurance));
     expect(screen.getByText("Convênio Saúde Fictícia")).toBeInTheDocument();
-    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Trocar forma"]);
     expect(screen.queryByText("Pendente")).not.toBeInTheDocument();
   });
 
@@ -291,5 +293,46 @@ describe("ChargeSection: trocar forma", () => {
     fireEvent.click(screen.getByRole("button", { name: "Trocar forma" }));
     expect(await screen.findByText("O paciente não tem convênio ativo no cadastro.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Confirmar troca" })).not.toBeInTheDocument();
+  });
+});
+
+describe("ChargeSection: trocar forma nos dois sentidos", () => {
+  it("convênio em atendimento aberto: oferece trocar para particular e envia a troca", async () => {
+    renderSection(charge("scheduled", [], insurance));
+    fireEvent.click(screen.getByRole("button", { name: "Trocar forma" }));
+    expect(mocks.payerOptionsAction).not.toHaveBeenCalled();
+    expect(screen.getByText(/Trocar para Particular/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Confirmar troca" }));
+    await waitFor(() => expect(mocks.changePayerAction).toHaveBeenCalledTimes(1));
+    const formData = mocks.changePayerAction.mock.calls[0]![1] as FormData;
+    expect(Object.fromEntries(formData.entries())).toEqual({ appointmentId: APPOINTMENT, payer: "particular" });
+  });
+
+  it("convênio para particular sem valor no catálogo: a recusa do servidor aparece em texto", async () => {
+    mocks.changePayerAction.mockResolvedValue({
+      error: "Este serviço não tem valor particular cadastrado. Peça ao administrador para cadastrar.",
+    });
+    renderSection(charge("scheduled", [], insurance), "admin");
+    fireEvent.click(screen.getByRole("button", { name: "Trocar forma" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirmar troca" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Este serviço não tem valor particular cadastrado.");
+  });
+
+  it("confirmado também permite trocar (atendimento aberto)", () => {
+    renderSection(charge("confirmed", [], insurance), "reception", "confirmed");
+    expect(screen.getByRole("button", { name: "Trocar forma" })).toBeInTheDocument();
+  });
+
+  it.each(["cancelled", "no_show"] as const)("atendimento %s: nunca oferece trocar", (status) => {
+    const { unmount } = renderSection(charge(status, [], insurance), "reception", status);
+    expect(screen.queryByRole("button", { name: "Trocar forma" })).not.toBeInTheDocument();
+    unmount();
+    renderSection(charge(status, [], particular), "reception", status);
+    expect(screen.queryByRole("button", { name: "Trocar forma" })).not.toBeInTheDocument();
+  });
+
+  it("pago: não oferece trocar", () => {
+    renderSection(charge("done", [payment()]), "admin", "done");
+    expect(screen.queryByRole("button", { name: "Trocar forma" })).not.toBeInTheDocument();
   });
 });

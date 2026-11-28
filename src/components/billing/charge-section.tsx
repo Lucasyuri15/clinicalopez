@@ -5,6 +5,7 @@ import { useState } from "react";
 import { FormErrorBox, useFormAction } from "@/components/agenda/form-action";
 import { Button } from "@/components/ui/button";
 import { chargeFormText, chargeHistoryNotes, chargeValueText, situationText } from "@/lib/billing/charge-text";
+import type { AppointmentStatus } from "@/lib/appointments/status";
 import { undoPaymentAction } from "@/server/billing/actions";
 import type { Charge } from "@/server/billing/queries";
 
@@ -22,6 +23,8 @@ type Props = {
   today: string;
   patientId: string;
   serviceId: string;
+  /** Situação do atendimento: um atendimento cancelado ou com falta não troca de forma. */
+  status: AppointmentStatus;
 };
 
 type Mode = "idle" | "pay" | "payer" | "undo" | "refund" | "transfer";
@@ -31,7 +34,7 @@ type Mode = "idle" | "pay" | "payer" | "undo" | "refund" | "transfer";
  * pode fazer e um histórico curto. A tela só decide o que MOSTRAR; as barreiras são as ações do servidor,
  * os gatilhos e a RLS. Depois de gravar, a página é revalidada e a gaveta mostra a situação nova.
  */
-export function ChargeSection({ charge, role, today, patientId, serviceId }: Props) {
+export function ChargeSection({ charge, role, today, patientId, serviceId, status }: Props) {
   const [mode, setMode] = useState<Mode>("idle");
   const { payer, situation, history } = charge;
   // Atendimento antigo, sem linha de valor: não há cobrança.
@@ -62,11 +65,18 @@ export function ChargeSection({ charge, role, today, patientId, serviceId }: Pro
       </dl>
 
       {mode === "idle" ? (
-        <Actions situation={situation} role={role} onPick={setMode} />
+        <Actions situation={situation} role={role} canChangePayer={status !== "cancelled" && status !== "no_show"} onPick={setMode} />
       ) : mode === "pay" ? (
         <PaymentForm appointmentId={charge.appointmentId} today={today} onDone={idle} onCancel={idle} />
       ) : mode === "payer" ? (
-        <PayerSwitch appointmentId={charge.appointmentId} patientId={patientId} serviceId={serviceId} onDone={idle} onCancel={idle} />
+        <PayerSwitch
+          appointmentId={charge.appointmentId}
+          to={situation.kind === "insurance" ? "particular" : "insurance"}
+          patientId={patientId}
+          serviceId={serviceId}
+          onDone={idle}
+          onCancel={idle}
+        />
       ) : mode === "undo" && situation.kind === "paid" ? (
         <UndoForm paymentId={situation.payment.id} onDone={idle} onCancel={idle} />
       ) : mode === "refund" && situation.kind === "to-refund" ? (
@@ -91,21 +101,26 @@ export function ChargeSection({ charge, role, today, patientId, serviceId }: Pro
 function Actions({
   situation,
   role,
+  canChangePayer,
   onPick,
 }: {
   situation: Charge["situation"];
   role: Props["role"];
+  /** Atendimento aberto (nem cancelado nem com falta). Com pagamento valendo a situação já não é pendente nem convênio. */
+  canChangePayer: boolean;
   onPick: (mode: Mode) => void;
 }) {
   const buttons: { mode: Mode; label: string; variant: "default" | "outline" | "destructive" }[] = [];
   if (situation.kind === "pending") {
     buttons.push({ mode: "pay", label: "Registrar pagamento", variant: "default" });
-    buttons.push({ mode: "payer", label: "Trocar forma", variant: "outline" });
   } else if (situation.kind === "paid" && role === "admin") {
     buttons.push({ mode: "undo", label: "Desfazer pagamento", variant: "destructive" });
   } else if (situation.kind === "to-refund") {
     buttons.push({ mode: "refund", label: "Marcar como devolvido", variant: "default" });
     buttons.push({ mode: "transfer", label: "Usar em outro atendimento", variant: "outline" });
+  }
+  if (canChangePayer && (situation.kind === "pending" || situation.kind === "insurance")) {
+    buttons.push({ mode: "payer", label: "Trocar forma", variant: "outline" });
   }
   if (buttons.length === 0) return null;
   return (
