@@ -22,7 +22,7 @@ const MINUTE_MS = 60_000;
  * Agenda a partir da lista de espera (Fase 3B-2): o agendamento comum, mais fechar a espera. UMA
  * transação (atendimento, valor, vínculo e espera `fulfilled` juntos ou nada): trava compartilhada da
  * agenda do profissional → a espera está aberta e este profissional serve ao pedido → profissional,
- * serviço e paciente → início não passado → grade e folga → grava → fecha a espera com
+ * serviço e paciente (e quem paga: particular sem valor cadastrado devolve `no-price`) → início não passado → grade e folga → grava → fecha a espera com
  * `WHERE status = 'waiting'` (se outra pessoa a fechou antes, `changed` desfaz o atendimento).
  *
  * O pedido traz só o início e o profissional do horário que vagou: o paciente, o serviço e a DURAÇÃO
@@ -57,6 +57,8 @@ export function bookFromWaitlist(
           patientId: entry.patientId,
           professionalId: input.professionalId,
           serviceId: entry.serviceId,
+          // A espera não guarda a forma de atendimento: vale o padrão (convênio ativo, senão particular).
+          payer: "default",
         });
         const [service] = await tx.select({ durationMinutes: services.durationMinutes }).from(services).where(eq(services.id, entry.serviceId));
         if (!service) throw new Abort("not-found");

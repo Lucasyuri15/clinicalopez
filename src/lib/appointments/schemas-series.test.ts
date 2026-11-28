@@ -45,6 +45,14 @@ describe("createSeriesSchema", () => {
     expect(result.data.occurrences[0]?.startsAt).toEqual(zonedToUtc("2026-11-24", "14:00"));
   });
 
+  it("payer ausente vale 'default'; valor fora da lista é recusado", () => {
+    const absent = parse({});
+    expect(absent.success && absent.data.payer).toBe("default");
+    const particular = parse({ payer: "particular" });
+    expect(particular.success && particular.data.payer).toBe("particular");
+    expect(messages(parse({ payer: "convenio" })).payer).toBe("Escolha a forma de atendimento.");
+  });
+
   it("dias da semana: ordena, tira repetidos e exige ao menos um", () => {
     const result = parse({ weekdays: ["4", "2", "2"] });
     expect(result.success && result.data.weekdays).toEqual([2, 4]);

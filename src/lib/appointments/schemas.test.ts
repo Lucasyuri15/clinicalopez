@@ -43,7 +43,22 @@ describe("createAppointmentSchema", () => {
       serviceId: SERVICE,
       startsAt: zonedToUtc("2026-11-24", "09:00"),
       endsAt: new Date(zonedToUtc("2026-11-24", "09:00").getTime() + 50 * 60_000),
+      payer: "default",
     });
+  });
+
+  it("payer ausente ou vazio vale 'default'; as três formas da lista passam; o resto é recusado", () => {
+    for (const absent of [undefined, ""]) {
+      const result = create({ payer: absent });
+      expect(result.success && result.data.payer).toBe("default");
+    }
+    for (const payer of ["default", "particular", "insurance"]) {
+      const result = create({ payer });
+      expect(result.success && result.data.payer).toBe(payer);
+    }
+    for (const payer of ["Particular", "convenio", "cash", " insurance"]) {
+      expect(messages(create({ payer }))).toEqual(["payer: Escolha a forma de atendimento."]);
+    }
   });
 
   it("normaliza os UUIDs para minúsculas", () => {

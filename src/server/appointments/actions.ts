@@ -68,7 +68,7 @@ function outcome(result: AppointmentResult, values: Record<string, string>): App
   return { success: true };
 }
 
-const CREATE_FIELDS = ["patientId", "professionalId", "serviceId", "date", "startTime", "durationMinutes"] as const;
+const CREATE_FIELDS = ["patientId", "professionalId", "serviceId", "date", "startTime", "durationMinutes", "payer"] as const;
 const RESCHEDULE_FIELDS = ["id", "date", "startTime", "durationMinutes"] as const;
 
 export async function createAppointmentAction(

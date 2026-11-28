@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { PAYER_CHOICES, type PayerChoice } from "@/lib/billing/methods";
 import { SPECIALTIES, type Specialty } from "@/lib/catalog/labels";
 import { isRealDate, zonedToUtc } from "@/lib/datetime";
 import { STEP_MINUTES } from "@/lib/schedule/time";
@@ -34,6 +35,17 @@ const uuidOf = (raw: string): string | null => {
   const value = raw.trim().toLowerCase();
   return z.guid().safeParse(value).success ? value : null;
 };
+
+/**
+ * Forma de atendimento escolhida no formulário. Ausente ou vazia = `default` (o servidor decide: convênio
+ * ativo do paciente, senão particular). Qualquer outro texto fora da lista é recusado (sem repeti-lo).
+ */
+function parsePayer(raw: string | undefined, fail: Fail): PayerChoice {
+  if (raw === undefined || raw === "") return "default";
+  if ((PAYER_CHOICES as readonly string[]).includes(raw)) return raw as PayerChoice;
+  fail("payer", "Escolha a forma de atendimento.");
+  return "default";
+}
 
 /** Valida data, horário de início e duração; devolve o intervalo UTC ou `null` (e registra os erros). */
 function parseSlot(
@@ -92,6 +104,7 @@ export function createAppointmentSchema(now: Date) {
       date: z.string(),
       startTime: z.string(),
       durationMinutes: z.string(),
+      payer: z.string().optional(),
     })
     .transform((v, ctx) => {
       let failed = false;
@@ -105,10 +118,11 @@ export function createAppointmentSchema(now: Date) {
       if (professionalId === null) fail("professionalId", "Profissional inválido.");
       const serviceId = uuidOf(v.serviceId);
       if (serviceId === null) fail("serviceId", "Serviço inválido.");
+      const payer = parsePayer(v.payer, fail);
       const slot = parseSlot(v, now, fail);
 
       if (failed || !slot || !patientId || !professionalId || !serviceId) return z.NEVER;
-      return { patientId, professionalId, serviceId, startsAt: slot.startsAt, endsAt: slot.endsAt };
+      return { patientId, professionalId, serviceId, startsAt: slot.startsAt, endsAt: slot.endsAt, payer };
     });
 }
 
@@ -223,7 +237,7 @@ const PATTERN_FIELDS = {
 /** Criar série (e a prévia dela): paciente, profissional, serviço e o padrão semanal. */
 export function createSeriesSchema() {
   return z
-    .object({ patientId: z.string(), professionalId: z.string(), serviceId: z.string(), ...PATTERN_FIELDS })
+    .object({ patientId: z.string(), professionalId: z.string(), serviceId: z.string(), payer: z.string().optional(), ...PATTERN_FIELDS })
     .transform((v, ctx) => {
       let failed = false;
       const fail: Fail = (field, message) => {
@@ -236,9 +250,10 @@ export function createSeriesSchema() {
       if (professionalId === null) fail("professionalId", "Profissional inválido.");
       const serviceId = uuidOf(v.serviceId);
       if (serviceId === null) fail("serviceId", "Serviço inválido.");
+      const payer = parsePayer(v.payer, fail);
       const pattern = parsePattern(v, fail);
       if (failed || !pattern || !patientId || !professionalId || !serviceId) return z.NEVER;
-      return { patientId, professionalId, serviceId, ...pattern };
+      return { patientId, professionalId, serviceId, payer, ...pattern };
     });
 }
 
