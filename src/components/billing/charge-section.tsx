@@ -2,11 +2,9 @@
 
 import { useState } from "react";
 
-import { FormErrorBox, useFormAction } from "@/components/agenda/form-action";
 import { Button } from "@/components/ui/button";
 import { chargeFormText, chargeHistoryNotes, chargeValueText, situationText } from "@/lib/billing/charge-text";
 import type { AppointmentStatus } from "@/lib/appointments/status";
-import { undoPaymentAction } from "@/server/billing/actions";
 import type { Charge } from "@/server/billing/queries";
 
 import { PayerSwitch } from "./payer-switch";
@@ -14,6 +12,7 @@ import { PaymentForm } from "./payment-form";
 import { RefundForm } from "./refund-form";
 import { SituationBadge } from "./situation-badge";
 import { TransferForm } from "./transfer-form";
+import { UndoForm } from "./undo-form";
 
 type Props = {
   charge: Charge;
@@ -77,10 +76,10 @@ export function ChargeSection({ charge, role, today, patientId, serviceId, statu
           onDone={idle}
           onCancel={idle}
         />
-      ) : mode === "undo" && situation.kind === "paid" ? (
+      ) : mode === "undo" && (situation.kind === "paid" || situation.kind === "to-refund") ? (
         <UndoForm paymentId={situation.payment.id} onDone={idle} onCancel={idle} />
       ) : mode === "refund" && situation.kind === "to-refund" ? (
-        <RefundForm paymentId={situation.payment.id} today={today} onDone={idle} onCancel={idle} />
+        <RefundForm paymentId={situation.payment.id} paidOn={situation.payment.paidOn} today={today} onDone={idle} onCancel={idle} />
       ) : mode === "transfer" && situation.kind === "to-refund" ? (
         <TransferForm paymentId={situation.payment.id} onDone={idle} onCancel={idle} />
       ) : null}
@@ -118,6 +117,8 @@ function Actions({
   } else if (situation.kind === "to-refund") {
     buttons.push({ mode: "refund", label: "Marcar como devolvido", variant: "default" });
     buttons.push({ mode: "transfer", label: "Usar em outro atendimento", variant: "outline" });
+    // O admin também corrige um pagamento lançado por engano que já virou "a devolver".
+    if (role === "admin") buttons.push({ mode: "undo", label: "Desfazer pagamento", variant: "destructive" });
   }
   if (canChangePayer && (situation.kind === "pending" || situation.kind === "insurance")) {
     buttons.push({ mode: "payer", label: "Trocar forma", variant: "outline" });
@@ -131,25 +132,5 @@ function Actions({
         </Button>
       ))}
     </div>
-  );
-}
-
-/** Desfazer (só admin): a confirmação diz o que acontece com o registro; o servidor confere o papel de novo. */
-function UndoForm({ paymentId, onDone, onCancel }: { paymentId: string; onDone: () => void; onCancel: () => void }) {
-  const { state, formAction, pending, errorRef } = useFormAction(undoPaymentAction, onDone);
-  return (
-    <form action={formAction} className="flex flex-col gap-3" noValidate>
-      <input type="hidden" name="paymentId" value={paymentId} />
-      <FormErrorBox state={state} errorRef={errorRef} />
-      <p className="text-sm">O pagamento ficará no histórico como desfeito.</p>
-      <div className="flex flex-col gap-2">
-        <Button type="submit" variant="destructive" className="h-11" disabled={pending}>
-          {pending ? "Desfazendo…" : "Confirmar"}
-        </Button>
-        <Button type="button" variant="outline" className="h-11" onClick={onCancel} disabled={pending}>
-          Voltar
-        </Button>
-      </div>
-    </form>
   );
 }

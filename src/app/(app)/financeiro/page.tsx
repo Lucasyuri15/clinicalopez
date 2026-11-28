@@ -40,7 +40,7 @@ export default async function FinanceiroPage(props: PageProps<"/financeiro">) {
   if (scoped.tab === "devolver") {
     const rows = await listToRefund(actor, user.role, scoped);
     rowCount = rows.length;
-    content = <RefundList rows={rows} today={today} />;
+    content = <RefundList rows={rows} today={today} role={user.role === "admin" ? "admin" : "reception"} />;
   } else if (scoped.tab === "recebidos") {
     const { rows, totals } = await listReceived(actor, user.role, scoped);
     rowCount = rows.length;

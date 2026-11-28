@@ -114,6 +114,16 @@ describe("ChargeSection: o que mostra", () => {
     expect(screen.getByRole("button", { name: "Usar em outro atendimento" })).toBeInTheDocument();
   });
 
+  it("a devolver: o admin também vê Desfazer pagamento; a recepção não", () => {
+    const toRefund = charge("cancelled", [payment()]);
+    const { unmount } = renderSection(toRefund, "reception", "cancelled");
+    expect(screen.queryByRole("button", { name: "Desfazer pagamento" })).not.toBeInTheDocument();
+    unmount();
+    renderSection(toRefund, "admin", "cancelled");
+    expect(screen.getByRole("button", { name: "Desfazer pagamento" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Marcar como devolvido" })).toBeInTheDocument();
+  });
+
   it("devolvido: 'Devolvido em ...' sem ações", () => {
     renderSection(charge("cancelled", [payment({ refundedOn: "2031-07-20" })]));
     expect(screen.getByText("Devolvido em 20/07/2031")).toBeInTheDocument();
@@ -213,6 +223,24 @@ describe("ChargeSection: desfazer", () => {
     await waitFor(() => expect(mocks.undoPaymentAction).toHaveBeenCalledTimes(1));
     const formData = mocks.undoPaymentAction.mock.calls[0]![1] as FormData;
     expect(Object.fromEntries(formData.entries())).toEqual({ paymentId: PAYMENT });
+  });
+});
+
+describe("ChargeSection: desfazer um pagamento a devolver", () => {
+  it("o admin confirma e a ação recebe o id do pagamento", async () => {
+    renderSection(charge("cancelled", [payment()]), "admin", "cancelled");
+    fireEvent.click(screen.getByRole("button", { name: "Desfazer pagamento" }));
+    expect(screen.getByText("O pagamento ficará no histórico como desfeito.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Confirmar" }));
+    await waitFor(() => expect(mocks.undoPaymentAction).toHaveBeenCalledTimes(1));
+    const formData = mocks.undoPaymentAction.mock.calls[0]![1] as FormData;
+    expect(Object.fromEntries(formData.entries())).toEqual({ paymentId: PAYMENT });
+  });
+
+  it("o campo da data da devolução tem como mínimo o dia do pagamento", () => {
+    renderSection(charge("cancelled", [payment({ paidOn: "2031-07-05" })]));
+    fireEvent.click(screen.getByRole("button", { name: "Marcar como devolvido" }));
+    expect(screen.getByLabelText("Data da devolução")).toHaveAttribute("min", "2031-07-05");
   });
 });
 

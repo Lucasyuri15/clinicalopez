@@ -9,6 +9,8 @@ import { refundPaymentAction } from "@/server/billing/actions";
 
 type Props = {
   paymentId: string;
+  /** Dia do pagamento ("AAAA-MM-DD"): a devolução não pode ser anterior (o banco recusa e o pagamento encerrado não se corrige). */
+  paidOn: string;
   /** Hoje em Brasília ("AAAA-MM-DD"): a data padrão e o limite do campo. */
   today: string;
   onDone: () => void;
@@ -17,7 +19,7 @@ type Props = {
 };
 
 /** Marcar como devolvido o dinheiro de um pagamento "a devolver". Independe da gaveta do atendimento. */
-export function RefundForm({ paymentId, today, onDone, onCancel }: Props) {
+export function RefundForm({ paymentId, paidOn, today, onDone, onCancel }: Props) {
   const { state, formAction, pending, errorRef } = useFormAction(refundPaymentAction, onDone);
   const values = state?.values;
   const id = useId();
@@ -35,6 +37,7 @@ export function RefundForm({ paymentId, today, onDone, onCancel }: Props) {
           id={`${id}-refunded-on`}
           name="refundedOn"
           type="date"
+          min={paidOn}
           max={today}
           defaultValue={values?.refundedOn ?? today}
           disabled={pending}

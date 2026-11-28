@@ -6,7 +6,7 @@ import { calendarDate, FinanceRow } from "./finance-row";
 import { RefundActions } from "./refund-actions";
 
 /** Pagamento aberto de atendimento cancelado ou com falta: o dinheiro precisa ser devolvido ou reaproveitado. */
-export function RefundList({ rows, today }: { rows: RefundRow[]; today: string }) {
+export function RefundList({ rows, today, role }: { rows: RefundRow[]; today: string; role: "admin" | "reception" }) {
   if (rows.length === 0) {
     return (
       <Card>
@@ -30,7 +30,7 @@ export function RefundList({ rows, today }: { rows: RefundRow[]; today: string }
               </>
             }
           >
-            <RefundActions paymentId={row.paymentId} today={today} />
+            <RefundActions paymentId={row.paymentId} paidOn={row.paidOn} today={today} role={role} />
           </FinanceRow>
         </li>
       ))}

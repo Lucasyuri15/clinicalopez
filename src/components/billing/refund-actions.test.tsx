@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   refundPaymentAction: vi.fn(),
+  undoPaymentAction: vi.fn(),
   transferPaymentAction: vi.fn(),
   transferTargetsAction: vi.fn(),
 }));
@@ -22,7 +23,8 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
-const renderActions = () => render(<RefundActions paymentId={PAYMENT} today="2031-07-09" />);
+const renderActions = (role: "admin" | "reception" = "reception") =>
+  render(<RefundActions paymentId={PAYMENT} today="2031-07-09" paidOn="2031-07-05" role={role} />);
 
 describe("RefundActions focus", () => {
   it("moves focus into the refund form when it opens", () => {
@@ -53,5 +55,41 @@ describe("RefundActions focus", () => {
     fireEvent.click(screen.getByRole("button", { name: "Usar em outro atendimento" }));
     fireEvent.click(await screen.findByRole("button", { name: "Voltar" }));
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Usar em outro atendimento" }));
+  });
+});
+
+describe("RefundActions: desfazer e data mínima", () => {
+  it("o admin vê Desfazer pagamento; a recepção não", () => {
+    const { unmount } = renderActions("reception");
+    expect(screen.queryByRole("button", { name: "Desfazer pagamento" })).not.toBeInTheDocument();
+    unmount();
+    renderActions("admin");
+    expect(screen.getByRole("button", { name: "Desfazer pagamento" })).toBeInTheDocument();
+  });
+
+  it("desfazer pede confirmação, envia o id do pagamento e devolve o foco ao botão ao voltar", async () => {
+    mocks.undoPaymentAction.mockResolvedValue({ success: true });
+    renderActions("admin");
+    fireEvent.click(screen.getByRole("button", { name: "Desfazer pagamento" }));
+    expect(document.activeElement).toBe(screen.getByRole("group", { name: "Desfazer pagamento" }));
+    expect(screen.getByText("O pagamento ficará no histórico como desfeito.")).toBeInTheDocument();
+    expect(mocks.undoPaymentAction).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Voltar" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Desfazer pagamento" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Desfazer pagamento" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirmar" }));
+    await waitFor(() => expect(mocks.undoPaymentAction).toHaveBeenCalledTimes(1));
+    const formData = mocks.undoPaymentAction.mock.calls[0]![1] as FormData;
+    expect(Object.fromEntries(formData.entries())).toEqual({ paymentId: PAYMENT });
+  });
+
+  it("a data da devolução não aceita dia anterior ao pagamento (min) nem futuro (max)", () => {
+    renderActions();
+    fireEvent.click(screen.getByRole("button", { name: "Marcar como devolvido" }));
+    const input = screen.getByLabelText("Data da devolução");
+    expect(input).toHaveAttribute("min", "2031-07-05");
+    expect(input).toHaveAttribute("max", "2031-07-09");
   });
 });
