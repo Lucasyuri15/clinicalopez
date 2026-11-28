@@ -98,19 +98,20 @@ Regras puras da situação da cobrança e dos totais (cada linha da tabela acima
 ## Como ficou (5A, 2026-11-28)
 Entregue em 10 tarefas, cada uma com revisão independente; as tarefas de banco (3 e 4) tiveram revisão de segurança com foco em: o profissional ler valor ou pagamento, a recepção desfazer e o dinheiro sumir em cadeia (desfazer, devolver, transferir).
 
-**Migrações (0046 a 0052, só no Supabase dev).**
+**Migrações (0046 a 0053, só no Supabase dev).**
 - **0046:** tabela `appointment_payments`, `appointment_prices.insurance_id` e `price_cents` nulo só com convênio (CHECK), RLS, `aal2`, grants mínimos.
 - **0047:** acesso e gatilhos de INSERT e UPDATE de `appointment_payments` (papéis, carimbos do banco, devolver e transferir só com o atendimento cancelado ou faltado, desfazer só admin).
-- **0048 e 0049:** correções para a frente do gatilho de INSERT (a 0049 tira o `FOR SHARE` de preços e de atendimentos; ver R12 abaixo).
+- **0048 e 0049:** correções para a frente dos gatilhos (a 0048 tira o `FOR SHARE` de `appointment_prices` no gatilho de INSERT; a 0049 tira o de `appointments` nos gatilhos de INSERT **e** de UPDATE; ver R12 abaixo).
 - **0050:** desfazer o destino de uma transferência não reabre a origem se o atendimento dela já tem outro pagamento valendo.
 - **0051:** troca de forma de atendimento (`UPDATE` por coluna em `appointment_prices` e gatilho).
 - **0052:** o gatilho de INSERT toma a trava por atendimento **antes** de ler status e valor.
+- **0053 (revisão final):** (a) desfazer o destino de uma transferência é recusado (`23505`, razão `replaced`) também quando o atendimento da origem deixou de ser particular ou já não tem o valor do pagamento (caminho: Falta transferida, corrigida para Realizada, trocada para convênio ou reprecificada, destino desfeito); (b) devolução datada antes do pagamento é recusada (`23514`, razão `refund-before-payment`), porque o pagamento encerrado não se corrige; (c) trocar a forma para o pagador que o atendimento já tem é recusado (`23514`), pois reprecificaria o atendimento marcado pelo catálogo de hoje. Na tela, o admin também desfaz um pagamento "A devolver" (gaveta e lista) e o campo da data da devolução tem o dia do pagamento como mínimo.
 
 **Diferenças em relação ao plano.**
 - **R11, um pagamento valendo por atendimento:** o índice único parcial planejado (`appointment_payments_open_uq`) bloquearia pagar de novo um atendimento corrigido de Falta para Realizado depois de o pagamento ter sido transferido (a origem continua aberta). Saiu o índice (fica um índice simples por `appointment_id`) e a regra passou para o gatilho de INSERT, sob `pg_advisory_xact_lock`, com SQLSTATE `23505`.
 - **R12, sem `FOR SHARE`:** a trava de linha em preços e atendimentos dentro dos gatilhos exigiria `UPDATE` em `appointment_prices` e passaria pela política de `UPDATE` que exclui cancelados e faltas para a recepção. Sem ela, a corrida pagar × cancelar termina como pagamento num atendimento cancelado, que já é "A devolver" (o estado certo, visível, nada se perde). A trava de advisory e o `FOR UPDATE` da origem seguram "um pagamento valendo" e "um destino vivo".
 - **R13 e R14:** a numeração das migrações seguintes avançou (0048 e 0049 foram correções; 0050 é o desfazer; a troca de forma ficou na 0051 e a trava na 0052).
-- **R15, mensagem `replaced`:** desfazer o destino quando a origem já tem outro pagamento é recusado com "O atendimento de origem já tem outro pagamento. Desfaça aquele pagamento primeiro.", mais claro que "mudou".
+- **R15, mensagem `replaced`:** desfazer o destino quando a origem já tem outro pagamento é recusado com "O atendimento de origem já tem outro pagamento ou mudou de forma ou valor. Resolva aquele atendimento primeiro." (cobre as duas causas, a do outro pagamento e a da 0053), mais claro que "mudou".
 - **R16, separador:** os textos da tela usam " · " no lugar do travessão ("Particular · R$ 80,00", "Pago em 12/07/2031 · Dinheiro"), pela skill antislop e pelo separador que o projeto já usa.
 - **R17, trocar forma nos dois sentidos:** "Trocar forma" aparece para atendimento aberto, sem pagamento valendo, de Particular para convênio (só se o paciente tem convênio ativo) e de convênio para Particular (sempre oferecido; o servidor recusa com a mensagem de falta de valor se o catálogo não tem o valor).
 - **R2, "Devolvido" e "Usado em outro atendimento":** não são tipos de `ChargeSituation` (a tabela da spec cobre só cobrança viva): a gaveta os deduz do histórico de pagamentos quando a situação é "sem cobrança".
@@ -119,10 +120,9 @@ Entregue em 10 tarefas, cada uma com revisão independente; as tarefas de banco 
 - **R9, Recebidos sem datas:** `de` e `ate` ausentes assumem, cada um, o mês de hoje; período invertido é trocado.
 
 **Limites aceitos (registrados, sem urgência).**
-- A recepção não consegue devolver um pagamento cujo atendimento é de um profissional removido (a política de leitura de atendimentos da recepção o esconde); o admin consegue.
+- A recepção não consegue devolver um pagamento cujo atendimento é de um profissional removido (a política de leitura de atendimentos da recepção o esconde); o admin consegue. Pelo mesmo motivo, o Financeiro da recepção não lista pendências nem devoluções desses atendimentos (o admin vê tudo): resolva-as antes de remover um profissional. Correção candidata na 5B (leitura da recepção em atendimentos com pagamento).
 - Impasse raro (`40P01`) entre desfazer o destino D e transferir a partir de D para a origem A: o app mostra "ocupado" e basta repetir.
 - O histórico na gaveta mostra quando, mas não quem lançou, desfez ou devolveu (os carimbos existem no banco; a tela ainda não os traz).
-- `refunded_on` pode ser anterior a `paid_on` (o banco só proíbe data futura).
 - A prévia de uma série não valida pagador e valor (a criação recusa com a mensagem de falta de valor); a lista de espera pode oferecer um candidato cujo agendamento volta "sem valor".
 - A transferência aceita, no servidor, destino passado agendado ou confirmado que a lista de destinos não oferece; os totais de Recebidos são somados em memória (teto de 500 linhas por lista, avisado na tela).
 - Menores de interface adiados: opções velhas por um instante ao escolher de novo o mesmo paciente e serviço na gaveta; o seletor de destino perde a escolha depois de uma recusa; o foco não vai ao painel na troca de modo da gaveta.
