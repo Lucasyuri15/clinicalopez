@@ -16,6 +16,32 @@ function connect() {
   return postgres(url, { prepare: false, max: 1, onnotice: () => {} });
 }
 
+type Tx = postgres.TransactionSql;
+
+/**
+ * Apaga os pagamentos (Fase 5A) dos atendimentos indicados. Eles referenciam o atendimento (FK restrict) e
+ * uns aos outros (`transferred_from`, restrict): por isso o vínculo é solto antes. Chame ANTES de apagar
+ * `appointment_prices` e `appointments`.
+ */
+async function deletePaymentsOfAppointments(tx: Tx, appointmentIds: string[]): Promise<void> {
+  if (appointmentIds.length === 0) return;
+  await tx`update public.appointment_payments set transferred_from = null
+    where transferred_from is not null
+      and (appointment_id in ${tx(appointmentIds)}
+        or transferred_from in (select id from public.appointment_payments where appointment_id in ${tx(appointmentIds)}))`;
+  await tx`delete from public.appointment_payments where appointment_id in ${tx(appointmentIds)}`;
+}
+
+/** Apaga os pagamentos lançados, desfeitos ou devolvidos por esses usuários (referenciam o perfil, FK restrict). */
+async function deletePaymentsByUsers(tx: Tx, userIds: string[]): Promise<void> {
+  if (userIds.length === 0) return;
+  await tx`update public.appointment_payments set transferred_from = null
+    where transferred_from in (select id from public.appointment_payments
+      where created_by in ${tx(userIds)} or undone_by in ${tx(userIds)} or refunded_by in ${tx(userIds)})`;
+  await tx`delete from public.appointment_payments
+    where created_by in ${tx(userIds)} or undone_by in ${tx(userIds)} or refunded_by in ${tx(userIds)}`;
+}
+
 export function newPassword(): string {
   return randomBytes(18).toString("hex");
 }
@@ -65,6 +91,14 @@ export async function deleteFixtureUsers(): Promise<number> {
       await tx`delete from public.waitlist_entries where created_by in (select id from auth.users where email like ${pattern})
         or closed_by in (select id from auth.users where email like ${pattern})`;
       // Atendimentos criados ou alterados por esses usuários referenciam o perfil (FK restrict).
+      // Pagamentos (5A): saem antes dos valores e dos atendimentos a que se ligam.
+      const userIds = (await tx`select id from auth.users where email like ${pattern}`).map((row) => row.id as string);
+      const appointmentIds = (
+        await tx`select id from public.appointments where created_by in (select id from auth.users where email like ${pattern})
+          or status_changed_by in (select id from auth.users where email like ${pattern})`
+      ).map((row) => row.id as string);
+      await deletePaymentsOfAppointments(tx, appointmentIds);
+      await deletePaymentsByUsers(tx, userIds);
       await tx`delete from public.appointment_prices where appointment_id in
         (select id from public.appointments where created_by in (select id from auth.users where email like ${pattern})
           or status_changed_by in (select id from auth.users where email like ${pattern}))`;
@@ -121,6 +155,13 @@ export async function deleteFixtureUser(email: string): Promise<void> {
     await sql.begin(async (tx) => {
       await tx`delete from public.waitlist_entries where created_by in (select id from auth.users where email = ${email})
         or closed_by in (select id from auth.users where email = ${email})`;
+      const userIds = (await tx`select id from auth.users where email = ${email}`).map((row) => row.id as string);
+      const appointmentIds = (
+        await tx`select id from public.appointments where created_by in (select id from auth.users where email = ${email})
+          or status_changed_by in (select id from auth.users where email = ${email})`
+      ).map((row) => row.id as string);
+      await deletePaymentsOfAppointments(tx, appointmentIds);
+      await deletePaymentsByUsers(tx, userIds);
       await tx`delete from public.appointment_prices where appointment_id in
         (select id from public.appointments where created_by in (select id from auth.users where email = ${email})
           or status_changed_by in (select id from auth.users where email = ${email}))`;
@@ -305,7 +346,12 @@ export async function deleteProfessionals(tag: string): Promise<void> {
       // Esperas que pedem um profissional do teste: referenciam o profissional e o atendimento (FK restrict).
       await tx`delete from public.waitlist_entries where professional_id in
         (select id from public.professionals where full_name like ${like})`;
-      // Atendimentos (e valores) dos profissionais do teste: referenciam o profissional (FK restrict).
+      // Pagamentos (5A), depois atendimentos (e valores) dos profissionais do teste: referenciam o profissional (FK restrict).
+      const professionalAppointmentIds = (
+        await tx`select id from public.appointments where professional_id in
+          (select id from public.professionals where full_name like ${like})`
+      ).map((row) => row.id as string);
+      await deletePaymentsOfAppointments(tx, professionalAppointmentIds);
       await tx`delete from public.appointment_prices where appointment_id in
         (select id from public.appointments where professional_id in
           (select id from public.professionals where full_name like ${like}))`;
@@ -573,7 +619,12 @@ export async function deletePatients(tag: string): Promise<void> {
       // Esperas primeiro: referenciam o paciente e o atendimento (FK restrict).
       await tx`delete from public.waitlist_entries where patient_id in
         (select id from public.patients where full_name like ${like})`;
-      // Atendimentos (e valores) primeiro: referenciam o paciente (FK restrict).
+      // Pagamentos (5A), depois atendimentos (e valores): referenciam o paciente (FK restrict).
+      const patientAppointmentIds = (
+        await tx`select id from public.appointments where patient_id in
+          (select id from public.patients where full_name like ${like})`
+      ).map((row) => row.id as string);
+      await deletePaymentsOfAppointments(tx, patientAppointmentIds);
       await tx`delete from public.appointment_prices where appointment_id in
         (select id from public.appointments where patient_id in
           (select id from public.patients where full_name like ${like}))`;
@@ -729,6 +780,8 @@ export async function seedAppointment(input: {
   status?: "scheduled" | "confirmed" | "done" | "no_show" | "cancelled";
   cancelReason?: string;
   priceCents?: number;
+  /** Convênio do valor copiado (5A); sem ele o valor é PARTICULAR. */
+  insuranceId?: string | null;
 }): Promise<string> {
   for (const name of [input.professionalName, input.patientName, input.serviceName]) {
     if (!TAGGED_NAME.test(name)) throw new Error("Recusado: só uso nomes de e2e etiquetados.");
@@ -749,7 +802,8 @@ export async function seedAppointment(input: {
           ${input.createdBy})
         returning id`;
       if (input.priceCents !== undefined) {
-        await tx`insert into public.appointment_prices (appointment_id, price_cents) values (${row!.id}, ${input.priceCents})`;
+        await tx`insert into public.appointment_prices (appointment_id, price_cents, insurance_id)
+          values (${row!.id}, ${input.priceCents}, ${input.insuranceId ?? null})`;
       }
       return row!.id as string;
     });
@@ -1082,6 +1136,85 @@ export async function attachmentsState(tag: string): Promise<AttachmentsState> {
       where pa.full_name like ${like}
       order by l.id`;
     return { attachments: attachments as unknown as AttachmentsState["attachments"], log: log as unknown as AttachmentsState["log"] };
+  } finally {
+    await sql.end({ timeout: 2 });
+  }
+}
+
+/**
+ * Registra um pagamento (5A) como DONO do banco (não passa pelas regras do gatilho de quem paga: serve para
+ * montar um cenário, p.ex. dinheiro já pago de um atendimento cancelado). O valor é o copiado do atendimento.
+ * `createdBy` é o perfil de um usuário fictício. A limpeza é a de `deletePatients`.
+ */
+export async function seedPayment(input: {
+  appointmentId: string;
+  method: "cash" | "pix" | "debit_card" | "credit_card";
+  paidOn: string;
+  createdBy: string;
+}): Promise<string> {
+  const sql = connect();
+  try {
+    return await sql.begin(async (tx) => {
+      const [appointment] = await tx`select a.id, p.full_name as patient, pr.price_cents as price
+        from public.appointments a
+        join public.patients p on p.id = a.patient_id
+        join public.appointment_prices pr on pr.appointment_id = a.id
+        where a.id = ${input.appointmentId}`;
+      if (!appointment || !TAGGED_NAME.test(appointment.patient as string)) throw new Error("Recusado: só uso atendimentos de e2e etiquetados.");
+      const [row] = await tx`insert into public.appointment_payments (appointment_id, amount_cents, method, paid_on, created_by)
+        values (${input.appointmentId}, ${appointment.price}, ${input.method}, ${input.paidOn}, ${input.createdBy})
+        returning id`;
+      return row!.id as string;
+    });
+  } finally {
+    await sql.end({ timeout: 2 });
+  }
+}
+
+export type PaymentRow = {
+  patient: string;
+  startsAt: Date;
+  amountCents: number;
+  method: string;
+  paidOn: string;
+  undone: boolean;
+  refundedOn: string | null;
+  transferred: boolean;
+};
+
+/** Estado REAL gravado dos pagamentos dos pacientes do teste, do mais antigo ao mais novo. */
+export async function paymentsState(tag: string): Promise<PaymentRow[]> {
+  if (!/^\[e2e-cat [0-9a-f]{8}\]$/.test(tag)) throw new Error("Recusado: etiqueta de e2e inválida.");
+  const sql = connect();
+  try {
+    const rows = await sql`
+      select pa.full_name as patient, a.starts_at as "startsAt", p.amount_cents as "amountCents", p.method,
+        p.paid_on::text as "paidOn", (p.undone_at is not null) as undone, p.refunded_on::text as "refundedOn",
+        (p.transferred_from is not null) as transferred
+      from public.appointment_payments p
+      join public.appointments a on a.id = p.appointment_id
+      join public.patients pa on pa.id = a.patient_id
+      where pa.full_name like ${`${tag}%`}
+      order by p.created_at, a.starts_at`;
+    return rows as unknown as PaymentRow[];
+  } finally {
+    await sql.end({ timeout: 2 });
+  }
+}
+
+/**
+ * Tira o valor PARTICULAR de um serviço do teste (remoção lógica, como faz a tela do catálogo), para provar
+ * que agendar como particular num serviço sem esse valor é recusado.
+ */
+export async function removeParticularPrice(serviceName: string): Promise<void> {
+  if (!TAGGED_NAME.test(serviceName)) throw new Error("Recusado: só uso serviços de e2e etiquetados.");
+  const sql = connect();
+  try {
+    const updated = await sql`update public.service_prices set deleted_at = now()
+      where insurance_id is null and deleted_at is null
+        and service_id in (select id from public.services where name = ${serviceName})
+      returning service_id`;
+    if (updated.length !== 1) throw new Error(`removeParticularPrice: esperava 1 valor e achei ${updated.length}.`);
   } finally {
     await sql.end({ timeout: 2 });
   }
