@@ -70,19 +70,19 @@ describe("chargeSituation (tabela da spec)", () => {
 describe("livePayment", () => {
   it("devolve o pagamento aberto", () => {
     const p = payment();
-    expect(livePayment([p])).toBe(p);
+    expect(livePayment([p], "a1")).toBe(p);
   });
 
   it("lista vazia: nenhum", () => {
-    expect(livePayment([])).toBeNull();
+    expect(livePayment([], "a1")).toBeNull();
   });
 
   it("desfeito não conta", () => {
-    expect(livePayment([payment({ undoneAt: new Date("2031-07-08T12:00:00Z") })])).toBeNull();
+    expect(livePayment([payment({ undoneAt: new Date("2031-07-08T12:00:00Z") })], "a1")).toBeNull();
   });
 
   it("devolvido não conta", () => {
-    expect(livePayment([payment({ refundedOn: "2031-07-08" })])).toBeNull();
+    expect(livePayment([payment({ refundedOn: "2031-07-08" })], "a1")).toBeNull();
   });
 
   it("origem com destino vivo não conta; o destino sim", () => {
@@ -91,7 +91,6 @@ describe("livePayment", () => {
     // A lista do atendimento a1 traz também o destino (que é de a2): só serve para tirar a origem.
     expect(livePayment([origin, target], "a1")).toBeNull();
     expect(livePayment([origin, target], "a2")).toBe(target);
-    expect(livePayment([target])).toBe(target);
   });
 
   it("com o atendimento informado, pagamento de outro atendimento nunca é o aberto", () => {
@@ -106,7 +105,7 @@ describe("livePayment", () => {
       transferredFrom: "o",
       undoneAt: new Date("2031-07-09T12:00:00Z"),
     });
-    expect(livePayment([origin, target])).toBe(origin);
+    expect(livePayment([origin, target], "a1")).toBe(origin);
   });
 });
 

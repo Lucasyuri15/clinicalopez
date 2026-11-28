@@ -17,9 +17,9 @@ export type ChargeSituation =
  * O pagamento "aberto" do atendimento: não desfeito, não devolvido e SEM destino vivo (nenhum outro
  * pagamento não desfeito com `transferredFrom` igual ao id dele; origem cujo destino foi desfeito
  * volta a ser aberta). A lista pode trazer destinos de outros atendimentos, que só servem para tirar
- * a origem; informe `appointmentId` para que pagamento de outro atendimento nunca seja o aberto.
+ * a origem; só pagamento do `appointmentId` informado pode ser o aberto.
  */
-export function livePayment(payments: readonly PaymentRecord[], appointmentId?: string): PaymentRecord | null {
+export function livePayment(payments: readonly PaymentRecord[], appointmentId: string): PaymentRecord | null {
   const transferredOut = new Set<string>();
   for (const p of payments) {
     if (p.undoneAt === null && p.transferredFrom !== null) transferredOut.add(p.transferredFrom);
@@ -27,7 +27,7 @@ export function livePayment(payments: readonly PaymentRecord[], appointmentId?: 
   return (
     payments.find(
       (p) =>
-        (appointmentId === undefined || p.appointmentId === appointmentId) &&
+        p.appointmentId === appointmentId &&
         p.undoneAt === null &&
         p.refundedOn === null &&
         !transferredOut.has(p.id),
