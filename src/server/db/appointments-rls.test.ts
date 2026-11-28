@@ -202,7 +202,7 @@ describe.skipIf(!hasDb)("RLS da agenda: leitura e catálogo (integração, Supab
       });
     });
 
-    it("appointment_prices: authenticated lê e insere, sem UPDATE nem DELETE; anon e service_role sem escrita; RLS ligada", async () => {
+    it("appointment_prices: authenticated lê, insere e (a partir da 0051) altera só insurance_id e price_cents, sem DELETE; anon e service_role sem escrita; RLS ligada", async () => {
       await shared.run(async ({ tx, asOwner }) => {
         await asOwner();
         const [row] = await tx.execute<Record<string, boolean>>(sql`
@@ -212,6 +212,11 @@ describe.skipIf(!hasDb)("RLS da agenda: leitura e catálogo (integração, Supab
             has_table_privilege('authenticated', 'public.appointment_prices', 'SELECT') as sel,
             has_table_privilege('authenticated', 'public.appointment_prices', 'INSERT') as ins,
             has_any_column_privilege('authenticated', 'public.appointment_prices', 'UPDATE') as upd,
+            has_table_privilege('authenticated', 'public.appointment_prices', 'UPDATE') as "updTable",
+            has_column_privilege('authenticated', 'public.appointment_prices', 'insurance_id', 'UPDATE') as "updInsurance",
+            has_column_privilege('authenticated', 'public.appointment_prices', 'price_cents', 'UPDATE') as "updPrice",
+            has_column_privilege('authenticated', 'public.appointment_prices', 'appointment_id', 'UPDATE') as "updKey",
+            has_column_privilege('authenticated', 'public.appointment_prices', 'created_at', 'UPDATE') as "updCreated",
             has_table_privilege('authenticated', 'public.appointment_prices', 'DELETE') as del,
             has_table_privilege('authenticated', 'public.appointment_prices', 'TRUNCATE,REFERENCES,TRIGGER') as extra,
             has_table_privilege('service_role', 'public.appointment_prices', 'UPDATE') as "serviceUpd",
@@ -223,7 +228,12 @@ describe.skipIf(!hasDb)("RLS da agenda: leitura e catálogo (integração, Supab
           anonCols: false,
           sel: true,
           ins: true,
-          upd: false,
+          upd: true,
+          updTable: false,
+          updInsurance: true,
+          updPrice: true,
+          updKey: false,
+          updCreated: false,
           del: false,
           extra: false,
           serviceUpd: false,
@@ -244,7 +254,7 @@ describe.skipIf(!hasDb)("RLS da agenda: leitura e catálogo (integração, Supab
       });
     });
 
-    it("as políticas cobrem só SELECT, INSERT e UPDATE (nenhuma de DELETE); o valor não tem UPDATE", async () => {
+    it("as políticas cobrem só SELECT, INSERT e UPDATE (nenhuma de DELETE); o UPDATE do valor é da 0051", async () => {
       await shared.run(async ({ tx, asOwner }) => {
         await asOwner();
         const cmds = async (table: string) =>
@@ -258,7 +268,7 @@ describe.skipIf(!hasDb)("RLS da agenda: leitura e catálogo (integração, Supab
             ),
           ].sort();
         expect(await cmds("appointments")).toEqual(["INSERT", "SELECT", "UPDATE"]);
-        expect(await cmds("appointment_prices")).toEqual(["INSERT", "SELECT"]);
+        expect(await cmds("appointment_prices")).toEqual(["INSERT", "SELECT", "UPDATE"]);
       });
     });
 

@@ -2,7 +2,15 @@ import { randomUUID } from "node:crypto";
 
 import type { Tx } from "./client";
 import { type AgendaSeed, at, seedAgenda } from "./appointments-rls-fixture";
-import { appointmentPayments, appointmentPrices, appointments, insurances } from "./schema";
+import {
+  appointmentPayments,
+  appointmentPrices,
+  appointments,
+  insurances,
+  patientPrivate,
+  patients,
+  servicePrices,
+} from "./schema";
 
 /**
  * Cenário dos testes de RLS e de gatilho da cobrança (`billing-rls.test.ts` e
@@ -13,6 +21,10 @@ import { appointmentPayments, appointmentPrices, appointments, insurances } from
  *  apScheduled agendada · apConfirmed confirmada · apDone realizada · apCancelled CANCELADA (paciente 1) ·
  *  apNoShow FALTA (paciente 1) · apOtherPatient agendada (paciente 2) · apInsurance agendada com convênio
  *  (sem valor) · apZero agendada com valor R$ 0 · apTarget agendada, paciente 1 (destino das transferências).
+ * O catálogo do serviço tem valor particular (`PARTICULAR_CATALOG_CENTS`) e do convênio ativo
+ * (`INSURANCE_CATALOG_CENTS`); `patientWithInsurance` tem esse convênio no cadastro privado e
+ * `apParticularOfInsured` é um atendimento particular dele (agendada). `insuranceInactive` é um
+ * convênio inativo, sem paciente (os testes o ligam ao cadastro como dono quando precisam).
  * Pagamentos abertos, inseridos pelo dono (sem passar pelos gatilhos): `paymentPaid` em apDone e
  * `paymentToRefund` em apCancelled. Cada atendimento tem o seu horário (nada se sobrepõe).
  */
@@ -26,6 +38,10 @@ export type BillingSeed = AgendaSeed & {
   apInsurance: string;
   apZero: string;
   apTarget: string;
+  patientWithInsurance: string;
+  insuranceActive: string;
+  insuranceInactive: string;
+  apParticularOfInsured: string;
   patient1: string;
   patient2: string;
   paymentPaid: string;
@@ -35,6 +51,8 @@ export type BillingSeed = AgendaSeed & {
 
 export const BILLING_DAY = "2031-07-07";
 export const PRICE_CENTS = 10_000;
+export const PARTICULAR_CATALOG_CENTS = 12_345;
+export const INSURANCE_CATALOG_CENTS = 7_000;
 
 export async function seedBilling(
   tx: Tx,
@@ -46,6 +64,20 @@ export async function seedBilling(
     .insert(insurances)
     .values({ name: `[teste] Convênio ${label} ${randomUUID().slice(0, 8)}` })
     .returning({ id: insurances.id });
+
+  const [inactiveInsurance] = await tx
+    .insert(insurances)
+    .values({ name: `[teste] Convênio inativo ${label} ${randomUUID().slice(0, 8)}`, active: false })
+    .returning({ id: insurances.id });
+  const [insured] = await tx
+    .insert(patients)
+    .values({ fullName: "[teste] Paciente Com Convenio", birthDate: "1980-04-04" })
+    .returning({ id: patients.id });
+  await tx.insert(patientPrivate).values({ patientId: insured!.id, noCpfReason: "[teste] sem CPF", insuranceId: insurance!.id });
+  await tx.insert(servicePrices).values([
+    { serviceId: base.serviceId, insuranceId: null, priceCents: PARTICULAR_CATALOG_CENTS },
+    { serviceId: base.serviceId, insuranceId: insurance!.id, priceCents: INSURANCE_CATALOG_CENTS },
+  ]);
 
   const common = {
     serviceId: base.serviceId,
@@ -76,6 +108,7 @@ export async function seedBilling(
   const apInsurance = await insertOne({ patientId: base.p4, status: "scheduled" });
   const apZero = await insertOne({ patientId: base.p3, status: "scheduled" });
   const apTarget = await insertOne({ patientId: base.p1, status: "scheduled" });
+  const apParticularOfInsured = await insertOne({ patientId: insured!.id, status: "scheduled" });
 
   const priced = (appointmentId: string, priceCents: number | null, insuranceId?: string) => ({
     appointmentId,
@@ -93,6 +126,7 @@ export async function seedBilling(
     priced(apInsurance, null, insurance!.id),
     priced(apZero, 0),
     priced(apTarget, PRICE_CENTS),
+    priced(apParticularOfInsured, PRICE_CENTS),
   ]);
 
   const payment = (appointmentId: string) => ({
@@ -120,6 +154,10 @@ export async function seedBilling(
     apInsurance,
     apZero,
     apTarget,
+    patientWithInsurance: insured!.id,
+    insuranceActive: insurance!.id,
+    insuranceInactive: inactiveInsurance!.id,
+    apParticularOfInsured,
     patient1: base.p1,
     patient2: base.p2,
     paymentPaid,
