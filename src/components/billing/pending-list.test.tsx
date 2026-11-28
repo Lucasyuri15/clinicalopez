@@ -50,7 +50,12 @@ describe("PendingList", () => {
     );
     const done = screen.getByRole("region", { name: "Atendimentos realizados sem pagamento" });
     expect(within(done).getByText(`Total a receber: ${formatBRL(15000)}`)).toBeTruthy();
-    expect(screen.queryByText(new RegExp(formatBRL(22000).replace(/\u00a0/g, "\s")))).toBeNull();
+    // O agendado (R$ 70,00) n\u00e3o entra na soma e o grupo dele n\u00e3o tem total.
+    expect(screen.queryByText(`Total a receber: ${formatBRL(22000)}`)).toBeNull();
+    expect(screen.getAllByText(/Total a receber/)).toHaveLength(1);
+    const scheduled = screen.getByRole("region", { name: "Agendados ainda n\u00e3o pagos" });
+    expect(within(scheduled).queryByText(/Total a receber/)).toBeNull();
+    expect(within(scheduled).getByText(formatBRL(7000))).toBeTruthy();
   });
 
   it("omits a group that has no rows", () => {
