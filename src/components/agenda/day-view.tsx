@@ -2,16 +2,20 @@ import type { ActorRole } from "@/lib/appointments/status";
 import { groupByProfessional } from "@/lib/appointments/grouping";
 import { specialtyLabel } from "@/lib/catalog/labels";
 import type { AgendaItem } from "@/server/appointments/queries";
+import type { Charge } from "@/server/billing/queries";
 
 import { AppointmentCard } from "./appointment-card";
 
 type Props = {
   items: AgendaItem[];
   role: ActorRole;
+  /** Cobrança por atendimento: só da equipe (vazio para o profissional). */
+  charges?: Record<string, Charge>;
+  today?: string;
 };
 
 /** Visão de dia: uma seção por profissional, cada uma com os atendimentos por horário. */
-export function DayView({ items, role }: Props) {
+export function DayView({ items, role, charges, today }: Props) {
   const groups = groupByProfessional(items);
 
   if (groups.length === 0) {
@@ -33,7 +37,7 @@ export function DayView({ items, role }: Props) {
           <ol className="flex flex-col gap-2">
             {group.items.map((item) => (
               <li key={item.id}>
-                <AppointmentCard item={item} role={role} />
+                <AppointmentCard item={item} role={role} charge={charges?.[item.id]} today={today} />
               </li>
             ))}
           </ol>

@@ -23,6 +23,7 @@ import {
   type CancelFormState,
 } from "@/server/appointments/actions";
 import type { AgendaItem } from "@/server/appointments/queries";
+import type { Charge } from "@/server/billing/queries";
 import {
   cancelSeriesFromAction,
   previewRenewalAction,
@@ -31,6 +32,7 @@ import {
   type SeriesFormState,
 } from "@/server/appointments/series-actions";
 
+import { ChargeSection } from "@/components/billing/charge-section";
 import { AppointmentStatusBadge } from "./appointment-status-badge";
 import { FormErrorBox, useFormAction } from "./form-action";
 import { hasSkippedSummary, SeriesSection, SkippedSummary, SummaryPanel, useStalePreview } from "./series-section";
@@ -39,6 +41,10 @@ import { WaitlistSuggestion } from "./waitlist-suggestion";
 type Props = {
   item: AgendaItem;
   role: ActorRole;
+  /** Cobrança do atendimento: só existe para a equipe (o profissional nunca recebe). */
+  charge?: Charge;
+  /** Hoje em Brasília, do servidor: a data padrão do pagamento e da devolução. */
+  today?: string;
   /** O conteúdo do botão que abre a gaveta (o cartão do atendimento). */
   children: ReactNode;
   triggerClassName: string;
@@ -53,7 +59,7 @@ const TEXTAREA =
 const WIDE = "data-[side=right]:w-11/12 data-[side=right]:sm:max-w-md";
 
 /** Detalhe do atendimento numa gaveta: situação, mudar status, remarcar e cancelar (conforme o papel). */
-export function AppointmentSheet({ item, role, children, triggerClassName, triggerLabel }: Props) {
+export function AppointmentSheet({ item, role, charge, today, children, triggerClassName, triggerLabel }: Props) {
   const [open, setOpen] = useState(false);
   const patient = item.patientName ?? "Paciente";
 
@@ -71,7 +77,7 @@ export function AppointmentSheet({ item, role, children, triggerClassName, trigg
           </SheetDescription>
         </SheetHeader>
         {/* O corpo mora DENTRO da gaveta: ao reabrir ele nasce na visão de detalhe, sem erro antigo. */}
-        <AppointmentBody item={item} role={role} onDone={() => setOpen(false)} />
+        <AppointmentBody item={item} role={role} charge={charge} today={today} onDone={() => setOpen(false)} />
       </SheetContent>
     </Sheet>
   );
@@ -79,7 +85,19 @@ export function AppointmentSheet({ item, role, children, triggerClassName, trigg
 
 type Mode = "view" | "reschedule" | "cancel" | "renew";
 
-function AppointmentBody({ item, role, onDone }: { item: AgendaItem; role: ActorRole; onDone: () => void }) {
+function AppointmentBody({
+  item,
+  role,
+  charge,
+  today,
+  onDone,
+}: {
+  item: AgendaItem;
+  role: ActorRole;
+  charge?: Charge;
+  today?: string;
+  onDone: () => void;
+}) {
   const [mode, setMode] = useState<Mode>("view");
   // O corpo só existe com a gaveta aberta: o "agora" vale desde o momento em que ela abriu (e não
   // desde que a página carregou), então Realizada/Falta aparecem assim que o horário chega.
@@ -125,6 +143,11 @@ function AppointmentBody({ item, role, onDone }: { item: AgendaItem; role: Actor
         <Link href={`/pacientes/${item.patientId}`} className="text-sm underline underline-offset-4">
           Ver cadastro do paciente
         </Link>
+      ) : null}
+
+      {/* A cobrança só monta para a equipe: o papel é conferido aqui também, mesmo que um `charge` chegue por engano. */}
+      {(role === "admin" || role === "reception") && charge && today ? (
+        <ChargeSection charge={charge} role={role} today={today} patientId={item.patientId} serviceId={item.serviceId} />
       ) : null}
 
       {actions.statuses.length > 0 ? <StatusForm item={item} statuses={actions.statuses} onSaved={onDone} /> : null}

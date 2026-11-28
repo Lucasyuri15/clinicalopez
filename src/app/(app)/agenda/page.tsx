@@ -12,6 +12,7 @@ import { todayBR } from "@/lib/datetime";
 import { dayWindow, weekDates, weekWindow } from "@/lib/schedule/calendar";
 import { AGENDA_LIMIT, listAppointments } from "@/server/appointments/queries";
 import { requirePageAccess } from "@/server/auth/session";
+import { listCharges } from "@/server/billing/queries";
 import { listServices } from "@/server/catalog/queries";
 import { listProfessionals } from "@/server/professionals/queries";
 import { getWeek } from "@/server/schedule/queries";
@@ -52,10 +53,16 @@ export default async function AgendaPage(props: PageProps<"/agenda">) {
         role: user.role,
       });
 
+  // A cobrança é só da equipe: para o profissional a consulta nem roda e nada dela vai ao navegador.
   let bookable: BookableProfessional[] = [];
+  let charges: Awaited<ReturnType<typeof listCharges>> = {};
   if (staff) {
     const serviceById = new Map(services.filter((service) => service.active).map((service) => [service.id, service]));
-    const weeks = await Promise.all(active.map((professional) => getWeek(actor, professional.id)));
+    const [weeks, found] = await Promise.all([
+      Promise.all(active.map((professional) => getWeek(actor, professional.id))),
+      listCharges(actor, user.role, items.map((item) => item.id)),
+    ]);
+    charges = found;
     bookable = active.map((professional, index) => ({
       id: professional.id,
       fullName: professional.fullName,
@@ -114,9 +121,9 @@ export default async function AgendaPage(props: PageProps<"/agenda">) {
           Nenhum profissional ativo para esta especialidade.
         </p>
       ) : filters.view === "week" ? (
-        <WeekView items={items} dates={weekDates(filters.date)} today={today} role={user.role} />
+        <WeekView items={items} dates={weekDates(filters.date)} today={today} role={user.role} charges={charges} />
       ) : (
-        <DayView items={items} role={user.role} />
+        <DayView items={items} role={user.role} charges={charges} today={today} />
       )}
     </div>
   );
