@@ -711,8 +711,8 @@ export const appointmentPrices = pgTable(
 ).enableRLS();
 
 /**
- * Pagamento de atendimento particular (Fase 5A): um por atendimento enquanto ABERTO (nem desfeito nem
- * devolvido). Dinheiro em centavos. Desfazer (`undone_*`, erro de lançamento) e devolver (`refunded_*`,
+ * Pagamento de atendimento particular (Fase 5A): um VALENDO por atendimento (nem desfeito, nem devolvido,
+ * nem levado adiante por uma transferência viva: regra do gatilho de insert). Dinheiro em centavos. Desfazer (`undone_*`, erro de lançamento) e devolver (`refunded_*`,
  * devolução ao paciente) são fins excludentes. `transferred_from` aponta o pagamento de origem quando o
  * valor foi levado de um atendimento cancelado para outro. Sem DELETE para ninguém. Sem política para o
  * profissional: ele nunca vê pagamento nem sabe que há cobrança.
@@ -755,10 +755,9 @@ export const appointmentPayments = pgTable(
     // No máximo um fim: ou foi desfeito, ou foi devolvido.
     check("appointment_payments_one_end_check", sql`${table.undoneAt} is null or ${table.refundedAt} is null`),
     check("appointment_payments_transfer_self_check", sql`${table.transferredFrom} is distinct from ${table.id}`),
-    // Um pagamento aberto por atendimento.
-    uniqueIndex("appointment_payments_open_uq")
-      .on(table.appointmentId)
-      .where(sql`${table.undoneAt} is null and ${table.refundedAt} is null`),
+    // "Um pagamento valendo por atendimento" é do gatilho de insert (0047), não de índice único: a origem
+    // de uma transferência continua aberta no atendimento antigo e este pode voltar a ser cobrado.
+    index("appointment_payments_appointment_idx").on(table.appointmentId),
     // Uma origem só alimenta um destino vivo.
     uniqueIndex("appointment_payments_transfer_uq")
       .on(table.transferredFrom)

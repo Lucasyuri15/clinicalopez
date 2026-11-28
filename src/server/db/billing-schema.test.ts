@@ -54,17 +54,17 @@ describe.skipIf(!hasDb)("schema da cobrança (integração, Supabase dev)", () =
     );
   });
 
-  it("tem os dois índices únicos parciais e o de data", async () => {
+  it("tem o índice único de transferência, o de atendimento e o de data (sem índice único de pagamento aberto)", async () => {
     const rows = await owner`
       select indexname, indexdef from pg_indexes
       where schemaname = 'public' and tablename = 'appointment_payments'`;
     const byName = new Map(rows.map((r) => [r.indexname as string, r.indexdef as string]));
 
-    const open = byName.get("appointment_payments_open_uq") ?? "";
-    expect(open).toMatch(/UNIQUE INDEX/);
-    expect(open).toMatch(/\(appointment_id\)/);
-    expect(open).toMatch(/undone_at IS NULL/);
-    expect(open).toMatch(/refunded_at IS NULL/);
+    // "um pagamento valendo por atendimento" é do gatilho de insert (0047), não de índice único
+    expect(byName.has("appointment_payments_open_uq")).toBe(false);
+    const byAppointment = byName.get("appointment_payments_appointment_idx") ?? "";
+    expect(byAppointment).toMatch(/\(appointment_id\)/);
+    expect(byAppointment).not.toMatch(/UNIQUE/);
 
     const transfer = byName.get("appointment_payments_transfer_uq") ?? "";
     expect(transfer).toMatch(/UNIQUE INDEX/);
