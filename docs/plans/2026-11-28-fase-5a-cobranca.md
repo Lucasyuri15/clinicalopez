@@ -292,7 +292,7 @@
   - profissional (com `acquireLoginLock`): a gaveta do atendimento não mostra "Forma", "Valor" nem "Pago"; `/financeiro` redireciona para `/dashboard?acesso=negado`.
   - agendar particular num serviço sem preço particular → mensagem "Este serviço não tem valor particular cadastrado. Peça ao administrador para cadastrar."
 - [ ] **Step 2:** `corepack pnpm test:e2e -- e2e/billing.spec.ts` → falha antes dos ajustes de seed; depois → PASSA.
-- [ ] **Step 3:** atualizar `AGENTS.md`, `docs/STATUS.md` (5A entregue, migrações 0046–0051 só no dev, próximo passo 5B) e a spec ("Como ficou": o que mudou em relação ao plano).
+- [ ] **Step 3:** atualizar `AGENTS.md`, `docs/STATUS.md` (5A entregue, migrações 0046–0052 só no dev, próximo passo 5B) e a spec ("Como ficou": o que mudou em relação ao plano).
 - [ ] **Step 4: Verificação completa** (orquestrador, nesta ordem e sozinho no banco): `corepack pnpm lint`, `corepack pnpm typecheck`, `corepack pnpm test`, `corepack pnpm build`, `corepack pnpm test:e2e` (desktop e celular). Ler saídas e códigos de saída antes de afirmar qualquer coisa.
 - [ ] **Step 5:** commit `test(e2e): cover private billing flows` e `docs: record Phase 5A in AGENTS, STATUS and spec`.
 
