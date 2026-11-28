@@ -61,7 +61,7 @@ describe("PayerField", () => {
   it("sem convênio mostra só o particular com o valor em BRL e envia 'particular'", async () => {
     mocks.payerOptionsAction.mockResolvedValue(particularOnly);
     const { container } = renderField(PATIENT, SERVICE);
-    expect(await screen.findByText(/Particular\s.\sR\$\s150,00/)).toBeInTheDocument();
+    expect(await screen.findByText(/Particular · R\$\s150,00/)).toBeInTheDocument();
     expect(screen.getByText("Forma de atendimento")).toBeInTheDocument();
     expect(screen.queryByRole("radio")).not.toBeInTheDocument();
     expect(sentPayer(container)).toBe("particular");
@@ -70,8 +70,8 @@ describe("PayerField", () => {
   it("com convênio mostra as duas formas com o padrão marcado e envia a escolhida", async () => {
     mocks.payerOptionsAction.mockResolvedValue(withInsurance);
     const { container } = renderField(PATIENT, SERVICE);
-    const insurance = await screen.findByRole("radio", { name: /Convênio Saúde Fictícia\s.\sR\$\s90,00/ });
-    const particular = screen.getByRole("radio", { name: /Particular\s.\sR\$\s150,00/ });
+    const insurance = await screen.findByRole("radio", { name: /Convênio Saúde Fictícia · R\$\s90,00/ });
+    const particular = screen.getByRole("radio", { name: /Particular · R\$\s150,00/ });
     expect(screen.getByRole("group", { name: "Forma de atendimento" })).toBeInTheDocument();
     expect(insurance).toBeChecked();
     expect(particular).not.toBeChecked();
@@ -95,8 +95,8 @@ describe("PayerField", () => {
       insurance: { name: "Saúde Fictícia", priceCents: null },
     } satisfies PayerOptions);
     renderField(PATIENT, SERVICE);
-    expect(await screen.findByRole("radio", { name: /Particular\s.\ssem valor cadastrado/ })).toBeInTheDocument();
-    expect(screen.getByRole("radio", { name: /Convênio Saúde Fictícia\s.\ssem valor de tabela/ })).toBeInTheDocument();
+    expect(await screen.findByRole("radio", { name: /Particular · sem valor cadastrado/ })).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: /Convênio Saúde Fictícia · sem valor de tabela/ })).toBeInTheDocument();
   });
 
   it("particular sem valor e sem convênio avisa que o administrador precisa cadastrar", async () => {
@@ -106,7 +106,7 @@ describe("PayerField", () => {
       insurance: null,
     } satisfies PayerOptions);
     renderField(PATIENT, SERVICE);
-    expect(await screen.findByText(/Particular\s.\ssem valor cadastrado/)).toBeInTheDocument();
+    expect(await screen.findByText(/Particular · sem valor cadastrado/)).toBeInTheDocument();
     expect(
       screen.getByText("Este serviço não tem valor particular cadastrado. Peça ao administrador para cadastrar."),
     ).toBeInTheDocument();

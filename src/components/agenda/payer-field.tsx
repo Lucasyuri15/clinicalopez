@@ -73,7 +73,7 @@ export function PayerField({ patientId, serviceId }: { patientId: string | null;
   }
 
   const { options } = loaded;
-  const particularText = `Particular — ${priceText(options.particular.priceCents, "sem valor cadastrado")}`;
+  const particularText = `Particular · ${priceText(options.particular.priceCents, "sem valor cadastrado")}`;
 
   if (!options.insurance) {
     return (
@@ -93,7 +93,7 @@ export function PayerField({ patientId, serviceId }: { patientId: string | null;
     { value: "particular", text: particularText },
     {
       value: "insurance",
-      text: `Convênio ${options.insurance.name} — ${priceText(options.insurance.priceCents, "sem valor de tabela")}`,
+      text: `Convênio ${options.insurance.name} · ${priceText(options.insurance.priceCents, "sem valor de tabela")}`,
     },
   ];
 
