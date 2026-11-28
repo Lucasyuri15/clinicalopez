@@ -18,9 +18,10 @@ const birth = (value: string) => formatDateBR(zonedToUtc(value, "12:00"));
  * Escolha do paciente no formulário de agendar. Busca pela ação `searchPatients` (POST: o termo
  * nunca vai para a URL), sem `<form>` aninhado e sem `name` no campo de busca (o texto digitado não
  * é enviado com o agendamento). O escolhido vai num `<input type="hidden" name="patientId">`. O
- * estado mora no React: o reset do formulário depois de uma ação não apaga a escolha.
+ * estado mora no React: o reset do formulário depois de uma ação não apaga a escolha. `onSelect`
+ * avisa quem precisa do paciente escolhido (o id, ou `null` ao trocar), como a forma de atendimento.
  */
-export function PatientPicker({ id }: { id: string }) {
+export function PatientPicker({ id, onSelect }: { id: string; onSelect?: (patientId: string | null) => void }) {
   const [term, setTerm] = useState("");
   const [results, setResults] = useState<Found[]>([]);
   const [truncated, setTruncated] = useState(false);
@@ -70,7 +71,10 @@ export function PatientPicker({ id }: { id: string }) {
         <span className="min-w-0 break-words text-sm font-medium" data-testid="selected-patient">
           {selected.name}
         </span>
-        <Button type="button" variant="outline" size="sm" className="h-10 md:h-7" onClick={() => setSelected(null)}>
+        <Button type="button" variant="outline" size="sm" className="h-10 md:h-7" onClick={() => {
+            setSelected(null);
+            onSelect?.(null);
+          }}>
           Trocar
         </Button>
       </div>
@@ -119,6 +123,7 @@ export function PatientPicker({ id }: { id: string }) {
                 className="flex min-h-11 w-full flex-col items-start justify-center rounded-md px-3 py-1 text-left text-sm hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
                 onClick={() => {
                   setSelected({ id: patient.id, name: patient.fullName });
+                  onSelect?.(patient.id);
                   setTerm("");
                   setResults([]);
                   setSearched(false);
