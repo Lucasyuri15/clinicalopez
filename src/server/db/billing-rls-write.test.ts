@@ -460,6 +460,38 @@ describe.skipIf(!hasDb)("RLS da cobrança: escrita, constraints e gatilhos (inte
       });
     });
 
+    it("não desfaz o destino se isso reabrir uma origem cujo atendimento já foi cobrado de novo (23505)", async () => {
+      await shared.run(async ({ tx, ids, as, asOwner, seed: s }) => {
+        await asOwner();
+        const [origin] = await ownerPay(tx, s.apNoShow);
+        const [destination] = await ownerPay(tx, s.apTarget, { transferredFrom: origin!.id });
+        await setStatus(tx, s.apNoShow, "done");
+        await as(ids.reception);
+        const [replacement] = await pay(tx, s.apNoShow);
+        await as(ids.admin);
+        expect(await attempt(tx, (x) => undo(x, destination!.id))).toBe("23505");
+        expect((await row(tx, destination!.id))?.undoneAt).toBeNull();
+        // desfazendo antes o pagamento novo, o destino pode ser desfeito e a origem volta a valer
+        await undo(tx, replacement!.id);
+        await undo(tx, destination!.id);
+        expect(await attempt(tx, (x) => pay(x, s.apNoShow))).toBe("23505");
+      });
+    });
+
+    it("controle: desfazer o destino sem outro pagamento valendo na origem a reabre", async () => {
+      await shared.run(async ({ tx, ids, as, asOwner, seed: s }) => {
+        await asOwner();
+        const [origin] = await ownerPay(tx, s.apNoShow);
+        const [destination] = await ownerPay(tx, s.apTarget, { transferredFrom: origin!.id });
+        await setStatus(tx, s.apNoShow, "done");
+        await as(ids.admin);
+        const [done] = await undo(tx, destination!.id);
+        expect(done?.undoneBy).toBe(ids.admin);
+        // a origem voltou a valer: um novo pagamento no atendimento dela é recusado como duplicata
+        expect(await attempt(tx, (x) => pay(x, s.apNoShow))).toBe("23505");
+      });
+    });
+
     it("o destino em si pode ser devolvido se o atendimento dele for cancelado", async () => {
       await shared.run(async ({ tx, ids, as, asOwner, seed: s }) => {
         await asOwner();

@@ -351,6 +351,13 @@
       "when": 1795851239695,
       "tag": "0049_billing_guards_no_appointment_lock",
       "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1795851765095,
+      "tag": "0050_billing_undo_reopen_guard",
+      "breakpoints": true
     }
   ]
 }

@@ -712,8 +712,9 @@ export const appointmentPrices = pgTable(
 
 /**
  * Pagamento de atendimento particular (Fase 5A): um VALENDO por atendimento (nem desfeito, nem devolvido,
- * nem levado adiante por uma transferência viva: regra do gatilho de insert). Dinheiro em centavos. Desfazer (`undone_*`, erro de lançamento) e devolver (`refunded_*`,
- * devolução ao paciente) são fins excludentes. `transferred_from` aponta o pagamento de origem quando o
+ * nem levado adiante por uma transferência viva: regra do gatilho de insert). Dinheiro em centavos.
+ * Desfazer (`undone_*`, erro de lançamento) e devolver (`refunded_*`, devolução ao paciente) são fins
+ * excludentes. `transferred_from` aponta o pagamento de origem quando o
  * valor foi levado de um atendimento cancelado para outro. Sem DELETE para ninguém. Sem política para o
  * profissional: ele nunca vê pagamento nem sabe que há cobrança.
  */
