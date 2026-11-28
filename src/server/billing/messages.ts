@@ -12,7 +12,8 @@ export const BILLING_MESSAGES: Record<BillingFailure | "generic", string> = {
   "not-allowed": "Você não tem permissão para essa mudança.",
   "invalid-target": "Escolha um atendimento do mesmo paciente, particular, ainda não pago e de mesmo valor.",
   "no-price": "Este serviço não tem valor particular cadastrado. Peça ao administrador para cadastrar.",
-  replaced: "O atendimento de origem já tem outro pagamento. Desfaça aquele pagamento primeiro.",
+  replaced: "O atendimento de origem já tem outro pagamento ou mudou de forma ou valor. Resolva aquele atendimento primeiro.",
+  "refund-before-payment": "A data da devolução não pode ser anterior à do pagamento.",
   denied: "Não foi possível salvar. Confira os dados e tente de novo.",
   busy: "O sistema estava ocupado. Tente de novo.",
 };

@@ -23,7 +23,9 @@ import { loadPayment, loadPayments } from "./shared";
  *  - `already-paid`: o atendimento já tem pagamento valendo;
  *  - `not-allowed`: o papel não pode a operação; `invalid-target`: destino de transferência inválido;
  *  - `no-price`: particular sem valor cadastrado no catálogo; `replaced`: desfazer a transferência
- *    reabriria a origem ao lado de um pagamento mais novo (desfaça o mais novo antes);
+ *    reabriria a origem ao lado de um pagamento mais novo, ou num atendimento que já não é particular ou
+ *    já não tem o valor do pagamento (resolva o atendimento de origem antes);
+ *  - `refund-before-payment`: a data da devolução é anterior à do pagamento;
  *  - `denied`: o banco recusou por outro motivo; `busy`: deadlock/serialização, é só tentar de novo.
  */
 export type BillingFailure =
@@ -34,6 +36,7 @@ export type BillingFailure =
   | "invalid-target"
   | "no-price"
   | "replaced"
+  | "refund-before-payment"
   | "denied"
   | "busy";
 
@@ -153,7 +156,8 @@ export function registerPayment(
 /**
  * Desfaz um pagamento lançado por engano (só o admin: o gatilho recusa a recepção com `not-allowed`).
  * Desfazer o DESTINO de uma transferência reabre a origem ("a devolver"); se a origem já recebeu um
- * pagamento mais novo, o banco recusa e a razão é `replaced`.
+ * pagamento mais novo, ou deixou de ser particular ou de ter o valor do pagamento, o banco recusa e a
+ * razão é `replaced`.
  */
 export function undoPayment(user: BillingUser, input: { paymentId: string }): Promise<BillingResult> {
   return guarded(
@@ -194,6 +198,8 @@ export function refundPayment(user: BillingUser, input: { paymentId: string; ref
         if (livePayment(history, payment.appointmentId)?.id !== payment.id) throw new Abort("changed");
         const appointment = await loadAppointment(tx, payment.appointmentId);
         if (!appointment || !isClosed(appointment.status)) throw new Abort("changed");
+        // O pagamento encerrado não muda mais: uma devolução datada antes dele não teria correção.
+        if (input.refundedOn < payment.paidOn) throw new Abort("refund-before-payment");
 
         const rows = await tx
           .update(appointmentPayments)
@@ -269,7 +275,8 @@ export function transferPayment(
 
 /**
  * Troca quem paga o atendimento (particular <-> convênio do paciente). O gatilho recalcula o valor pelo
- * catálogo e recusa atendimento fechado ou com pagamento valendo; o app confere antes para a razão certa.
+ * catálogo e recusa atendimento fechado, com pagamento valendo ou já nesse pagador; o app confere antes
+ * para a razão certa.
  */
 export function changePayer(
   user: BillingUser,
@@ -290,6 +297,8 @@ export function changePayer(
           if (!insurance) throw new Abort("changed");
           insuranceId = insurance.id;
         }
+        // Trocar para o pagador que o atendimento já tem só o reprecificaria pelo catálogo de hoje.
+        if (insuranceId === appointment.insuranceId) throw new Abort("changed");
         const [catalog] = await tx
           .select({ priceCents: servicePrices.priceCents })
           .from(servicePrices)

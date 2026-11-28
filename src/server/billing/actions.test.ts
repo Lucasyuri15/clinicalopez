@@ -145,8 +145,16 @@ describe("undoPaymentAction", () => {
     mocks.undoPayment.mockResolvedValue({ ok: false, reason: "replaced" });
     expect(await undoPaymentAction(undefined, undoForm())).toMatchObject({ error: BILLING_MESSAGES.replaced });
     expect(BILLING_MESSAGES.replaced).toBe(
-      "O atendimento de origem já tem outro pagamento. Desfaça aquele pagamento primeiro.",
+      "O atendimento de origem já tem outro pagamento ou mudou de forma ou valor. Resolva aquele atendimento primeiro.",
     );
+  });
+
+  it("'refund-before-payment' tem mensagem própria na devolução", async () => {
+    mocks.requireRole.mockResolvedValue(RECEPTION);
+    mocks.refundPayment.mockResolvedValue({ ok: false, reason: "refund-before-payment" });
+    expect(await refundPaymentAction(undefined, refundForm())).toMatchObject({
+      error: "A data da devolução não pode ser anterior à do pagamento.",
+    });
   });
 });
 

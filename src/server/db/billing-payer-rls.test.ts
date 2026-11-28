@@ -69,11 +69,11 @@ describe.skipIf(!hasDb)("RLS da cobrança: trocar a forma de atendimento (integr
       });
     });
 
-    it("o admin também troca; o valor que valia (R$ 100,00) é substituído pelo do catálogo", async () => {
+    it("o admin também troca; o valor é o do catálogo, não o que o cliente mandou", async () => {
       await shared.run(async ({ tx, ids, as, seed: s }) => {
         await as(ids.admin);
-        const [same] = await switchTo(tx, s.apScheduled, null);
-        expect(same).toEqual({ insuranceId: null, priceCents: PARTICULAR_CATALOG_CENTS });
+        const [changed] = await switchTo(tx, s.apParticularOfInsured, s.insuranceActive);
+        expect(changed).toEqual({ insuranceId: s.insuranceActive, priceCents: INSURANCE_CATALOG_CENTS });
       });
     });
 
@@ -139,6 +139,16 @@ describe.skipIf(!hasDb)("RLS da cobrança: trocar a forma de atendimento (integr
   });
 
   describe("recusas (23514)", () => {
+    it("trocar para o MESMO pagador (particular por particular, convênio pelo mesmo convênio): não reprecifica", async () => {
+      await shared.run(async ({ tx, ids, as, seed: s }) => {
+        await as(ids.reception);
+        expect(await attempt(tx, (x) => switchTo(x, s.apScheduled, null))).toBe("23514");
+        expect(await priceOf(tx, s.apScheduled)).toMatchObject({ insuranceId: null, priceCents: PRICE_CENTS });
+        await switchTo(tx, s.apParticularOfInsured, s.insuranceActive);
+        expect(await attempt(tx, (x) => switchTo(x, s.apParticularOfInsured, s.insuranceActive))).toBe("23514");
+      });
+    });
+
     it("com pagamento aberto no atendimento", async () => {
       await shared.run(async ({ tx, ids, as, asOwner, seed: s }) => {
         await asOwner();
@@ -309,7 +319,15 @@ describe.skipIf(!hasDb)("RLS da cobrança: trocar a forma de atendimento (integr
           expect(await attempt(tx, (x) => touch(x, s.apParticularOfInsured, sql`insurance_id = null, price_cents = 1`))).toBe("42501");
         }
         await as(ids.reception);
-        expect(await attempt(tx, (x) => touch(x, s.apParticularOfInsured, sql`insurance_id = null, price_cents = 1`))).toBeUndefined();
+        expect(await attempt(tx, (x) => touch(x, s.apParticularOfInsured, sql`insurance_id = ${s.insuranceActive}, price_cents = 1`))).toBeUndefined();
+      });
+    });
+
+    it("o mesmo pagador é recusado (23514, só pelo gatilho)", async () => {
+      await shared.run(async ({ tx, ids, as, asOwner, seed: s }) => {
+        await sandbox(asOwner, tx);
+        await as(ids.reception);
+        expect(await attempt(tx, (x) => touch(x, s.apScheduled, sql`insurance_id = null, price_cents = 1`))).toBe("23514");
       });
     });
 

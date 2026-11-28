@@ -212,6 +212,42 @@ describe.skipIf(!hasDb)("camada de dados da cobrança (integração, Supabase de
     expect(await refundPayment(users.reception, { paymentId: randomUUID(), refundedOn: today })).toEqual({ ok: false, reason: "not-found" });
   });
 
+  it("refund dated before the payment is refused as refund-before-payment (and the payment stays open)", async () => {
+    await clearAppointments();
+    const a = await seed({ day: D1, from: "09:00", to: "09:50" });
+    await pay(a);
+    await cancelAppointment(users.reception, { id: a, reason: "[teste]" });
+    const [payment] = await paymentsOf(a);
+    const dayBefore = new Date(`${today}T12:00:00Z`);
+    dayBefore.setUTCDate(dayBefore.getUTCDate() - 1);
+    const yesterday = dayBefore.toISOString().slice(0, 10);
+    expect(await refundPayment(users.reception, { paymentId: payment!.id, refundedOn: yesterday })).toEqual({
+      ok: false,
+      reason: "refund-before-payment",
+    });
+    expect((await paymentsOf(a))[0]!.refunded_at).toBeNull();
+    // no mesmo dia do pagamento vale
+    expect((await refundPayment(users.reception, { paymentId: payment!.id, refundedOn: today })).ok).toBe(true);
+  });
+
+  it("an undone payment is excluded from the received rows and totals", async () => {
+    await clearAppointments();
+    const range = { de: today, ate: today };
+    const before = await listReceived(users.reception, "reception", filters("recebidos", range));
+    const a = await seed({ day: D1, from: "09:00", to: "09:50", status: "done" });
+    await pay(a);
+    const during = await listReceived(users.reception, "reception", filters("recebidos", range));
+    expect(during.totals.inCents).toBe(before.totals.inCents + 15000);
+    const [payment] = await paymentsOf(a);
+    expect(during.rows.map((r) => r.paymentId)).toContain(payment!.id);
+
+    expect((await undoPayment(users.admin, { paymentId: payment!.id })).ok).toBe(true);
+    const after = await listReceived(users.reception, "reception", filters("recebidos", range));
+    expect(after.rows.map((r) => r.paymentId)).not.toContain(payment!.id);
+    expect(after.rows).toHaveLength(before.rows.length);
+    expect(after.totals).toEqual(before.totals);
+  });
+
   it("transfer moves money to target and counts once in listReceived", async () => {
     await clearAppointments();
     const origin = await seed({ day: D1, from: "09:00", to: "09:50" });
@@ -294,6 +330,34 @@ describe.skipIf(!hasDb)("camada de dados da cobrança (integração, Supabase de
 
     expect(await undoPayment(users.admin, { paymentId: destination.id })).toEqual({ ok: false, reason: "replaced" });
     expect((await paymentsOf(target))[0]!.undone_at).toBeNull();
+  });
+
+  it("undoing the destination is replaced when the origin became insurance or was repriced meanwhile", async () => {
+    for (const change of ["insurance", "repriced"] as const) {
+      await clearAppointments();
+      const origin = await seed({ day: D1, from: "09:00", to: "09:50", patient: ids.p3 });
+      const target = await seed({ day: D2, from: "09:00", to: "09:50", patient: ids.p3 });
+      await pay(origin);
+      await cancelAppointment(users.reception, { id: origin, reason: "[teste]" });
+      const [originPayment] = await paymentsOf(origin);
+      expect((await transferPayment(users.reception, { paymentId: originPayment!.id, targetAppointmentId: target })).ok).toBe(true);
+      // A Falta foi corrigida para Realizada e a forma de atendimento da origem mudou (O não valia: a troca passa).
+      await owner`update public.appointments set status = 'done', cancel_reason = null where id = ${origin}`;
+      if (change === "insurance") {
+        expect(await changePayer(users.reception, { appointmentId: origin, payer: "insurance" })).toEqual({ ok: true, id: origin });
+      } else {
+        await owner`update public.service_prices set price_cents = 16000 where service_id = ${ids.svc} and insurance_id is null`;
+        try {
+          expect((await changePayer(users.reception, { appointmentId: origin, payer: "insurance" })).ok).toBe(true);
+          expect((await changePayer(users.reception, { appointmentId: origin, payer: "particular" })).ok).toBe(true);
+        } finally {
+          await owner`update public.service_prices set price_cents = 15000 where service_id = ${ids.svc} and insurance_id is null`;
+        }
+      }
+      const destination = (await paymentsOf(target))[0]!;
+      expect(await undoPayment(users.admin, { paymentId: destination.id })).toEqual({ ok: false, reason: "replaced" });
+      expect((await paymentsOf(target))[0]!.undone_at).toBeNull();
+    }
   });
 
   it("undoing a payment that has a live destination is changed", async () => {
@@ -394,6 +458,16 @@ describe.skipIf(!hasDb)("camada de dados da cobrança (integração, Supabase de
     const cancelled = await seed({ day: D1, from: "12:00", to: "12:50", patient: ids.p3, status: "cancelled" });
     expect(await changePayer(users.reception, { appointmentId: cancelled, payer: "insurance" })).toEqual({ ok: false, reason: "changed" });
     expect(await changePayer(users.reception, { appointmentId: randomUUID(), payer: "insurance" })).toEqual({ ok: false, reason: "not-found" });
+  });
+
+  it("changePayer to the payer the appointment already has is changed (no repricing)", async () => {
+    await clearAppointments();
+    const own = await seed({ day: D1, from: "09:00", to: "09:50", patient: ids.p3, priceCents: 9000 });
+    expect(await changePayer(users.reception, { appointmentId: own, payer: "particular" })).toEqual({ ok: false, reason: "changed" });
+    const covered = await seed({ day: D1, from: "10:00", to: "10:50", patient: ids.p3, priceCents: 7000, insuranceId: ids.insurance });
+    expect(await changePayer(users.reception, { appointmentId: covered, payer: "insurance" })).toEqual({ ok: false, reason: "changed" });
+    const prices = await owner`select appointment_id, price_cents from public.appointment_prices where appointment_id in (${own}, ${covered})`;
+    expect(Object.fromEntries(prices.map((p) => [p.appointment_id, p.price_cents]))).toEqual({ [own]: 9000, [covered]: 7000 });
   });
 
   it("getPayerOptions follows the catalog and the patient's active insurance", async () => {

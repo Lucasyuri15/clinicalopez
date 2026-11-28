@@ -283,6 +283,16 @@ describe.skipIf(!hasDb)("RLS da cobrança: escrita, constraints e gatilhos (inte
       });
     });
 
+    it("a data da devolução não pode ser anterior à do pagamento (23514); no mesmo dia vale", async () => {
+      await shared.run(async ({ tx, ids, as, seed: s }) => {
+        await as(ids.admin);
+        // paymentToRefund foi pago em 2026-11-01
+        expect(await attempt(tx, (x) => refund(x, s.paymentToRefund, "2026-10-31"))).toBe("23514");
+        const [done] = await refund(tx, s.paymentToRefund, "2026-11-01");
+        expect(done?.refundedOn).toBe("2026-11-01");
+      });
+    });
+
     it("devolve também o pagamento de uma falta", async () => {
       await shared.run(async ({ tx, ids, as, asOwner, seed: s }) => {
         await asOwner();
@@ -492,6 +502,38 @@ describe.skipIf(!hasDb)("RLS da cobrança: escrita, constraints e gatilhos (inte
       });
     });
 
+    it("não desfaz o destino se a origem agora é convênio (23505): reabriria um pagamento particular num atendimento de convênio", async () => {
+      await shared.run(async ({ tx, ids, as, asOwner, seed: s }) => {
+        await asOwner();
+        const [origin] = await ownerPay(tx, s.apNoShow);
+        const [destination] = await ownerPay(tx, s.apTarget, { transferredFrom: origin!.id });
+        await setStatus(tx, s.apNoShow, "done");
+        await tx
+          .update(appointmentPrices)
+          .set({ insuranceId: s.insuranceActive, priceCents: null })
+          .where(eq(appointmentPrices.appointmentId, s.apNoShow));
+        await as(ids.admin);
+        expect(await attempt(tx, (x) => undo(x, destination!.id))).toBe("23505");
+        expect((await row(tx, destination!.id))?.undoneAt).toBeNull();
+      });
+    });
+
+    it("não desfaz o destino se a origem foi reprecificada (23505): o valor do pagamento não é mais o do atendimento", async () => {
+      await shared.run(async ({ tx, ids, as, asOwner, seed: s }) => {
+        await asOwner();
+        const [origin] = await ownerPay(tx, s.apNoShow);
+        const [destination] = await ownerPay(tx, s.apTarget, { transferredFrom: origin!.id });
+        await setStatus(tx, s.apNoShow, "done");
+        await tx
+          .update(appointmentPrices)
+          .set({ priceCents: PRICE_CENTS + 1 })
+          .where(eq(appointmentPrices.appointmentId, s.apNoShow));
+        await as(ids.admin);
+        expect(await attempt(tx, (x) => undo(x, destination!.id))).toBe("23505");
+        expect((await row(tx, destination!.id))?.undoneAt).toBeNull();
+      });
+    });
+
     it("o destino em si pode ser devolvido se o atendimento dele for cancelado", async () => {
       await shared.run(async ({ tx, ids, as, asOwner, seed: s }) => {
         await asOwner();
@@ -590,6 +632,15 @@ describe.skipIf(!hasDb)("RLS da cobrança: escrita, constraints e gatilhos (inte
         await touch(tx, s.paymentPaid, sql`undone_at = now()`);
         expect(await attempt(tx, (x) => touch(x, s.paymentPaid, sql`undone_at = null, undone_by = null`))).toBe("42501");
         expect(await attempt(tx, (x) => touch(x, s.paymentPaid, sql`refunded_on = date '2026-11-02'`))).toBe("42501");
+      });
+    });
+
+    it("a devolução datada antes do pagamento é recusada (23514, só pelo gatilho)", async () => {
+      await shared.run(async ({ tx, ids, as, asOwner, seed: s }) => {
+        await sandbox(asOwner, tx);
+        await as(ids.reception);
+        expect(await attempt(tx, (x) => touch(x, s.paymentToRefund, sql`refunded_on = date '2026-10-31'`))).toBe("23514");
+        expect(await touch(tx, s.paymentToRefund, sql`refunded_on = date '2026-11-01'`)).toHaveLength(1);
       });
     });
 
