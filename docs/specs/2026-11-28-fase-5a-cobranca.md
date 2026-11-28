@@ -1,6 +1,6 @@
 # Fase 5A — Cobrança de atendimentos particulares (spec)
 
-**Status:** **aprovada pelo dono em 2026-11-28**; passou por uma leitura independente de "construtor" (as dúvidas dela estão resolvidas no texto). **Plano:** ainda não escrito. A Fase 5 do PRD ("Financeiro e Dashboard") é entregue em duas partes: **5A (esta: cobrança)** e **5B (dashboard e indicadores, spec própria depois)**, porque os indicadores financeiros dependem dos dados da 5A.
+**Status:** **aprovada pelo dono em 2026-11-28; entregue na branch `feat/fase-5a-cobranca` (2026-11-28), aguardando o merge na `dev`**; passou por uma leitura independente de "construtor" (as dúvidas dela estão resolvidas no texto). **Plano:** `docs/plans/2026-11-28-fase-5a-cobranca.md`. O que mudou em relação ao plano está em "Como ficou", no fim. A Fase 5 do PRD ("Financeiro e Dashboard") é entregue em duas partes: **5A (esta: cobrança)** e **5B (dashboard e indicadores, spec própria depois)**, porque os indicadores financeiros dependem dos dados da 5A.
 
 ## Por que
 Hoje o sistema copia o valor do serviço ao agendar, mas ninguém vê esse valor e não há registro de pagamento: a recepção não sabe quem já pagou, quem deve, nem o que precisa ser devolvido. Pacientes pagam também em dinheiro em espécie. O objetivo é a recepção registrar o pagamento dos atendimentos **particulares** e ninguém esquecer dinheiro pendente ou a devolver. Convênio é cobrado fora do sistema: aqui só fica registrado que o atendimento foi por convênio, e qual.
@@ -94,3 +94,37 @@ Nomes de tabelas, colunas, funções e componentes; divisão das migrações; de
 
 ## Testes exigidos (AGENTS: financeiro é obrigatório)
 Regras puras da situação da cobrança e dos totais (cada linha da tabela acima); gatilhos (transições permitidas e recusadas, inclusive "devolver" com atendimento vivo e transferência para destino inválido) em tabela temporária quando precisar de teste "sozinho"; RLS por perfil (profissional não lê nada; recepção não desfaz); dados (agendar particular sem preço recusa; convênio sem preço segue; troca de forma com pagamento recusa); ações com `requireRole`; e2e: recepção registra pagamento, cancela → "A devolver" → "Devolvido"; transferência; admin desfaz; profissional não vê valor nem Financeiro.
+
+## Como ficou (5A, 2026-11-28)
+Entregue em 10 tarefas, cada uma com revisão independente; as tarefas de banco (3 e 4) tiveram revisão de segurança com foco em: o profissional ler valor ou pagamento, a recepção desfazer e o dinheiro sumir em cadeia (desfazer, devolver, transferir).
+
+**Migrações (0046 a 0052, só no Supabase dev).**
+- **0046:** tabela `appointment_payments`, `appointment_prices.insurance_id` e `price_cents` nulo só com convênio (CHECK), RLS, `aal2`, grants mínimos.
+- **0047:** acesso e gatilhos de INSERT e UPDATE de `appointment_payments` (papéis, carimbos do banco, devolver e transferir só com o atendimento cancelado ou faltado, desfazer só admin).
+- **0048 e 0049:** correções para a frente do gatilho de INSERT (a 0049 tira o `FOR SHARE` de preços e de atendimentos; ver R12 abaixo).
+- **0050:** desfazer o destino de uma transferência não reabre a origem se o atendimento dela já tem outro pagamento valendo.
+- **0051:** troca de forma de atendimento (`UPDATE` por coluna em `appointment_prices` e gatilho).
+- **0052:** o gatilho de INSERT toma a trava por atendimento **antes** de ler status e valor.
+
+**Diferenças em relação ao plano.**
+- **R11, um pagamento valendo por atendimento:** o índice único parcial planejado (`appointment_payments_open_uq`) bloquearia pagar de novo um atendimento corrigido de Falta para Realizado depois de o pagamento ter sido transferido (a origem continua aberta). Saiu o índice (fica um índice simples por `appointment_id`) e a regra passou para o gatilho de INSERT, sob `pg_advisory_xact_lock`, com SQLSTATE `23505`.
+- **R12, sem `FOR SHARE`:** a trava de linha em preços e atendimentos dentro dos gatilhos exigiria `UPDATE` em `appointment_prices` e passaria pela política de `UPDATE` que exclui cancelados e faltas para a recepção. Sem ela, a corrida pagar × cancelar termina como pagamento num atendimento cancelado, que já é "A devolver" (o estado certo, visível, nada se perde). A trava de advisory e o `FOR UPDATE` da origem seguram "um pagamento valendo" e "um destino vivo".
+- **R13 e R14:** a numeração das migrações seguintes avançou (0048 e 0049 foram correções; 0050 é o desfazer; a troca de forma ficou na 0051 e a trava na 0052).
+- **R15, mensagem `replaced`:** desfazer o destino quando a origem já tem outro pagamento é recusado com "O atendimento de origem já tem outro pagamento. Desfaça aquele pagamento primeiro.", mais claro que "mudou".
+- **R16, separador:** os textos da tela usam " · " no lugar do travessão ("Particular · R$ 80,00", "Pago em 12/07/2031 · Dinheiro"), pela skill antislop e pelo separador que o projeto já usa.
+- **R17, trocar forma nos dois sentidos:** "Trocar forma" aparece para atendimento aberto, sem pagamento valendo, de Particular para convênio (só se o paciente tem convênio ativo) e de convênio para Particular (sempre oferecido; o servidor recusa com a mensagem de falta de valor se o catálogo não tem o valor).
+- **R2, "Devolvido" e "Usado em outro atendimento":** não são tipos de `ChargeSituation` (a tabela da spec cobre só cobrança viva): a gaveta os deduz do histórico de pagamentos quando a situação é "sem cobrança".
+- **R3 e R5:** a regra do pagador padrão (`activeInsuranceOf`) é uma só, usada ao agendar e na tela; a troca de forma confere o catálogo na mesma transação e devolve `no-price`; o gatilho continua sendo a barreira.
+- **R6, profissional:** `listCharges` devolve `{}` para ele por retorno antecipado, antes de abrir transação.
+- **R9, Recebidos sem datas:** `de` e `ate` ausentes assumem, cada um, o mês de hoje; período invertido é trocado.
+
+**Limites aceitos (registrados, sem urgência).**
+- A recepção não consegue devolver um pagamento cujo atendimento é de um profissional removido (a política de leitura de atendimentos da recepção o esconde); o admin consegue.
+- Impasse raro (`40P01`) entre desfazer o destino D e transferir a partir de D para a origem A: o app mostra "ocupado" e basta repetir.
+- O histórico na gaveta mostra quando, mas não quem lançou, desfez ou devolveu (os carimbos existem no banco; a tela ainda não os traz).
+- `refunded_on` pode ser anterior a `paid_on` (o banco só proíbe data futura).
+- A prévia de uma série não valida pagador e valor (a criação recusa com a mensagem de falta de valor); a lista de espera pode oferecer um candidato cujo agendamento volta "sem valor".
+- A transferência aceita, no servidor, destino passado agendado ou confirmado que a lista de destinos não oferece; os totais de Recebidos são somados em memória (teto de 500 linhas por lista, avisado na tela).
+- Menores de interface adiados: opções velhas por um instante ao escolher de novo o mesmo paciente e serviço na gaveta; o seletor de destino perde a escolha depois de uma recusa; o foco não vai ao painel na troca de modo da gaveta.
+
+**e2e (`e2e/billing.spec.ts`, desktop).** Recepção: paga em dinheiro, cancela, vê em "A devolver", devolve e confere em "Recebidos"; recusa agendar particular sem valor; transfere para outro atendimento do mesmo valor e não vê "Desfazer pagamento". Admin: desfaz o pagamento do destino e a origem volta a "A devolver". Profissional: a gaveta não traz forma, valor nem pagamento (nem no HTML) e `/financeiro` volta ao Dashboard com `?acesso=negado`.
