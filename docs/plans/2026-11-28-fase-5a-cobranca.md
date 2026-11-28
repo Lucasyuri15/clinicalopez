@@ -132,17 +132,17 @@
 
 ---
 
-### Task 4: Trocar a forma de atendimento no banco (0048)
+### Task 4: Trocar a forma de atendimento no banco (0051)
 
 **Files:**
-- Create: `src/server/db/migrations/0048_appointment_payer_change.sql` (custom)
+- Create: `src/server/db/migrations/0051_appointment_payer_change.sql` (custom)
 - Modify: `src/server/db/billing-rls-fixture.ts` (paciente com convênio ativo; convênio inativo)
 - Test: `src/server/db/billing-payer-rls.test.ts`
 
 **Interfaces:**
 - Produces (SQL): `GRANT UPDATE (insurance_id, price_cents) ON appointment_prices TO authenticated`; política `appointment_prices_update_staff` (admin/recepção, atendimento visível); gatilho `app.appointment_prices_guard_update()` (BEFORE UPDATE):
   - papel admin/recepção (42501); `appointment_id` e `created_at` imutáveis (42501);
-  - atendimento lido com `FOR SHARE` não está `cancelled`/`no_show` (23514);
+  - atendimento (leitura simples, sem `FOR SHARE`: ver decisão R12 no ledger) não está `cancelled`/`no_show` (23514);
   - **nenhum pagamento aberto** no atendimento (23514);
   - `NEW.insurance_id` é nulo ou igual ao `patient_private.insurance_id` do paciente, com o convênio ativo e não removido (23514);
   - **recalcula** `NEW.price_cents` pelo catálogo vigente (`service_prices` não removido do serviço + convênio/particular); particular sem preço → 23514; convênio sem preço → `NULL`. O valor enviado pelo cliente é ignorado.
@@ -150,7 +150,7 @@
 
 - [ ] **Step 1: Testes que falham** (`billing-payer-rls.test.ts`): `reception switches particular to patient insurance` (preço recalculado do catálogo; valor enviado ignorado); `switch back to particular recalculates`; recusas `"23514"`: com pagamento aberto, atendimento cancelado, atendimento com falta, convênio que não é o do paciente, convênio inativo, particular sem preço no catálogo; `professional cannot update` → `"42501"`.
 - [ ] **Step 2:** `corepack pnpm exec vitest run src/server/db/billing-payer-rls.test.ts` → FALHA.
-- [ ] **Step 3:** escrever a 0048; `corepack pnpm db:migrate`.
+- [ ] **Step 3:** escrever a 0051; `corepack pnpm db:migrate`.
 - [ ] **Step 4:** testes → PASSAM.
 - [ ] **Step 5:** commit `feat(db): allow staff to switch an appointment payer under guard`.
 
@@ -292,7 +292,7 @@
   - profissional (com `acquireLoginLock`): a gaveta do atendimento não mostra "Forma", "Valor" nem "Pago"; `/financeiro` redireciona para `/dashboard?acesso=negado`.
   - agendar particular num serviço sem preço particular → mensagem "Este serviço não tem valor particular cadastrado. Peça ao administrador para cadastrar."
 - [ ] **Step 2:** `corepack pnpm test:e2e -- e2e/billing.spec.ts` → falha antes dos ajustes de seed; depois → PASSA.
-- [ ] **Step 3:** atualizar `AGENTS.md`, `docs/STATUS.md` (5A entregue, migrações 0046–0048 só no dev, próximo passo 5B) e a spec ("Como ficou": o que mudou em relação ao plano).
+- [ ] **Step 3:** atualizar `AGENTS.md`, `docs/STATUS.md` (5A entregue, migrações 0046–0051 só no dev, próximo passo 5B) e a spec ("Como ficou": o que mudou em relação ao plano).
 - [ ] **Step 4: Verificação completa** (orquestrador, nesta ordem e sozinho no banco): `corepack pnpm lint`, `corepack pnpm typecheck`, `corepack pnpm test`, `corepack pnpm build`, `corepack pnpm test:e2e` (desktop e celular). Ler saídas e códigos de saída antes de afirmar qualquer coisa.
 - [ ] **Step 5:** commit `test(e2e): cover private billing flows` e `docs: record Phase 5A in AGENTS, STATUS and spec`.
 
