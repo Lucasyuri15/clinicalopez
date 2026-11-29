@@ -59,7 +59,7 @@ export type SeriesFormState =
   | undefined;
 
 const PATTERN_FIELDS = ["date", "startTime", "durationMinutes", "count"] as const;
-const SERIES_FIELDS = ["patientId", "professionalId", "serviceId", ...PATTERN_FIELDS] as const;
+const SERIES_FIELDS = ["patientId", "professionalId", "serviceId", "payer", ...PATTERN_FIELDS] as const;
 const RENEW_FIELDS = ["seriesId", ...PATTERN_FIELDS] as const;
 const RESCHEDULE_FIELDS = ["id", "date", "startTime", "durationMinutes"] as const;
 

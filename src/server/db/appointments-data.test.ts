@@ -193,27 +193,68 @@ describe.skipIf(!hasDb)("camada de dados da agenda (integração, Supabase dev)"
       }
     });
 
-    it("paciente particular recebe o valor particular; serviço sem valor cadastrado fica sem valor", async () => {
+    it("particular booking copies particular price (also for a patient with insurance)", async () => {
       await reset();
-      const particular = await createAppointment(users.admin, input({ patientId: ids.p2 }));
-      expect(particular.ok).toBe(true);
-      const [price] = await owner`select price_cents, insurance_id from public.appointment_prices where appointment_id = ${(particular as { id: string }).id}`;
+      const own = await createAppointment(users.admin, input({ patientId: ids.p2 }));
+      expect(own.ok).toBe(true);
+      const [price] = await owner`select price_cents, insurance_id from public.appointment_prices where appointment_id = ${(own as { id: string }).id}`;
       expect(price).toMatchObject({ price_cents: 15_000, insurance_id: null });
 
-      const noPrice = await createAppointment(users.admin, input({ patientId: ids.p3, serviceId: ids.svc2, ...slot("14:00", "15:00") }));
-      expect(noPrice.ok).toBe(true);
-      const none = await owner`select 1 from public.appointment_prices where appointment_id = ${(noPrice as { id: string }).id}`;
-      expect(none).toHaveLength(0);
+      await reset();
+      const chosen = await createAppointment(users.admin, input({ patientId: ids.p1, payer: "particular" }));
+      expect(chosen.ok).toBe(true);
+      const [chosenPrice] = await owner`select price_cents, insurance_id from public.appointment_prices where appointment_id = ${(chosen as { id: string }).id}`;
+      expect(chosenPrice).toMatchObject({ price_cents: 15_000, insurance_id: null });
     });
 
-    it("convênio INATIVO ou REMOVIDO, ou valor do convênio removido: cai para o valor particular", async () => {
-      const priceOf = async (id: string) =>
-        (await owner`select price_cents, insurance_id from public.appointment_prices where appointment_id = ${id}`)[0];
+    it("insurance choice records the insurance price for a patient with active insurance", async () => {
+      await reset();
+      const result = await createAppointment(users.admin, input({ patientId: ids.p1, payer: "insurance" }));
+      expect(result.ok).toBe(true);
+      const [price] = await owner`select price_cents, insurance_id from public.appointment_prices where appointment_id = ${(result as { id: string }).id}`;
+      expect(price).toMatchObject({ price_cents: 10_000, insurance_id: ids.insurance });
+    });
+
+    it("particular without price is refused with no-price (nothing is saved)", async () => {
+      await reset();
+      const result = await createAppointment(users.admin, input({ patientId: ids.p3, serviceId: ids.svc2, ...slot("14:00", "15:00") }));
+      expect(result).toEqual({ ok: false, reason: "no-price" });
+      expect(await countFor(ids.p3)).toBe(0);
+      expect(await owner`select 1 from public.patient_professionals where patient_id = ${ids.p3}`).toHaveLength(0);
+      // Escolher particular explicitamente num serviço sem valor particular também recusa.
+      expect(await createAppointment(users.admin, input({ patientId: ids.p1, serviceId: ids.svc2, payer: "particular", ...slot("14:00", "15:00") }))).toEqual({
+        ok: false,
+        reason: "no-price",
+      });
+      expect(await countFor(ids.p1)).toBe(0);
+    });
+
+    it("insurance choice without active insurance is denied (nothing is saved)", async () => {
+      await reset();
+      expect(await createAppointment(users.admin, input({ patientId: ids.p2, payer: "insurance" }))).toEqual({ ok: false, reason: "denied" });
+      expect(await countFor(ids.p2)).toBe(0);
+    });
+
+    it("default uses active insurance even without insurance price (price_cents null)", async () => {
+      await reset();
+      await owner`update public.service_prices set deleted_at = now() where service_id = ${ids.svc} and insurance_id = ${ids.insurance}`;
+      try {
+        const result = await createAppointment(users.admin, input({ patientId: ids.p1 }));
+        expect(result.ok).toBe(true);
+        const [price] = await owner`select price_cents, insurance_id from public.appointment_prices where appointment_id = ${(result as { id: string }).id}`;
+        expect(price).toMatchObject({ price_cents: null, insurance_id: ids.insurance });
+        // Não cai mais para o valor particular: o atendimento é do convênio.
+      } finally {
+        await owner`update public.service_prices set deleted_at = null where service_id = ${ids.svc} and insurance_id = ${ids.insurance}`;
+      }
+    });
+
+    it("inactive or removed insurance falls back to particular", async () => {
       const book = async () => {
         await reset();
         const result = await createAppointment(users.admin, input({ patientId: ids.p1 }));
         expect(result.ok).toBe(true);
-        return priceOf((result as { id: string }).id);
+        return (await owner`select price_cents, insurance_id from public.appointment_prices where appointment_id = ${(result as { id: string }).id}`)[0];
       };
       const cases: Array<[string, () => Promise<unknown>, () => Promise<unknown>]> = [
         [
@@ -226,16 +267,13 @@ describe.skipIf(!hasDb)("camada de dados da agenda (integração, Supabase dev)"
           () => owner`update public.insurances set deleted_at = now() where id = ${ids.insurance}`,
           () => owner`update public.insurances set deleted_at = null where id = ${ids.insurance}`,
         ],
-        [
-          "valor removido",
-          () => owner`update public.service_prices set deleted_at = now() where service_id = ${ids.svc} and insurance_id = ${ids.insurance}`,
-          () => owner`update public.service_prices set deleted_at = null where service_id = ${ids.svc} and insurance_id = ${ids.insurance}`,
-        ],
       ];
       for (const [name, apply, undo] of cases) {
         await apply();
         try {
           expect(await book(), name).toMatchObject({ price_cents: 15_000, insurance_id: null });
+          // Sem convênio ativo, escolher "convênio" é recusado.
+          expect(await createAppointment(users.admin, input({ patientId: ids.p1, payer: "insurance" })), name).toEqual({ ok: false, reason: "denied" });
         } finally {
           await undo();
         }

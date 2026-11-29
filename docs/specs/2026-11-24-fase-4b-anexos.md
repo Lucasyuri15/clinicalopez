@@ -1,6 +1,6 @@
 # Fase 4B — Anexos do prontuário e prova do consentimento (spec)
 
-**Status:** aprovada pelo usuário em 2026-11-24 (plan mode). **Plano da 4B-1:** `docs/plans/2026-11-24-fase-4b1-anexos-prontuario.md`. Entregue em duas partes: **4B-1 (anexos do prontuário)** e **4B-2 (prova do consentimento, plano próprio depois do merge da 4B-1)**. Spec da 4A: `docs/specs/2026-11-24-fase-4a-prontuario.md`.
+**Status:** aprovada pelo usuário em 2026-11-24 (plan mode). **Plano da 4B-1:** `docs/plans/2026-11-24-fase-4b1-anexos-prontuario.md`. Entregue em duas partes: **4B-1 (anexos do prontuário)** e **4B-2 (prova do consentimento, plano próprio depois do merge da 4B-1; adiada pelo dono em 2026-11-28, ver `docs/STATUS.md`)**. Spec da 4A: `docs/specs/2026-11-24-fase-4a-prontuario.md`.
 
 ## Context
 A 4A entregou a evolução em texto com acesso **só pelo autor**, admin só leitura e log de acesso. A 4B completa a Fase 4 do PRD (4.4: "anexos por paciente/consulta") e fecha a pendência do STATUS ("anexo da prova do consentimento"). Hoje o profissional guarda exames e fotos no próprio celular; o objetivo é um lugar seguro dentro do sistema, com a **mesma regra de sigilo**: cada profissional lê **só o que anexou** (psicóloga e fisioterapeuta no mesmo paciente nunca veem os anexos uma da outra); o admin lê tudo com log, sem anexar; a recepção não tem acesso a anexo clínico.

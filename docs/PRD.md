@@ -95,7 +95,7 @@ Dashboard e gerenciador de agendamentos de uso **interno** para a clínica **Ló
 **Recomendação:** começar pelo fallback manual (Fase 6a) e evoluir para a **Opção A (API oficial)**, que se encaixa na Vercel. A Opção B fica descartada no MVP.
 
 ### 4.4 Prontuário / evolução clínica
-> **Fase 4A entregue (2026-11-24):** evolução em texto (rascunho e finalização trancada pelo banco), adendo e log de acesso. Cada profissional lê **só o que escreveu** (nunca pelo vínculo com o paciente); o admin lê tudo, sem escrever; a recepção não tem acesso. **Fase 4B-1 entregue (2026-11-24):** anexos do prontuário (PDF, JPEG, PNG, WebP até 4 MiB; mesmo sigilo da evolução; remover é lógico; cada abertura vai ao log). **Fase 4B-2 (pendente):** a prova do consentimento. Specs: `docs/specs/2026-11-24-fase-4a-prontuario.md` e `docs/specs/2026-11-24-fase-4b-anexos.md`.
+> **Fase 4A entregue (2026-11-24):** evolução em texto (rascunho e finalização trancada pelo banco), adendo e log de acesso. Cada profissional lê **só o que escreveu** (nunca pelo vínculo com o paciente); o admin lê tudo, sem escrever; a recepção não tem acesso. **Fase 4B-1 entregue (2026-11-24):** anexos do prontuário (PDF, JPEG, PNG, WebP até 4 MiB; mesmo sigilo da evolução; remover é lógico; cada abertura vai ao log). **Fase 4B-2 (adiada pelo dono em 2026-11-28):** a prova do consentimento (ideias e achados em `docs/STATUS.md`). Specs: `docs/specs/2026-11-24-fase-4a-prontuario.md` e `docs/specs/2026-11-24-fase-4b-anexos.md`.
 
 - Registro de **evolução em texto por consulta**, vinculado ao agendamento e ao paciente.
 - **Anexos** (exames, imagens, documentos) por paciente/consulta.
@@ -104,10 +104,11 @@ Dashboard e gerenciador de agendamentos de uso **interno** para a clínica **Ló
 - Visível somente ao profissional responsável (e conforme seção 8).
 
 ### 4.5 Financeiro básico
-- Atendimento classificado como **Particular** ou **Convênio**.
-- Valor sugerido automaticamente pelo serviço/convênio, editável pela recepção/admin.
-- Controle de status de pagamento (pendente/pago) para particulares e registro de valor a receber de convênios.
-- Sem emissão fiscal/TISS no MVP.
+- Atendimento classificado como **Particular** ou **Convênio** (qual convênio) ao agendar.
+- Valor vem da tabela de preços do catálogo (**por serviço e convênio, não por profissional**), **definida só pelo admin** em conversa com os profissionais; **sem edição de valor por atendimento**.
+- **Particular:** cobrança pendente/paga, com forma de pagamento (dinheiro, PIX, cartão) e data do recebimento; cancelamento ou falta tiram a cobrança; pagamento de atendimento cancelado ou faltado vai para "a devolver" e termina como devolvido (manualmente, fora do sistema) ou usado em outro atendimento do mesmo paciente.
+- **Convênio:** só o registro de que o atendimento foi por convênio; **sem controle de valor a receber** do convênio (decisão do dono, 2026-11-28).
+- Sem emissão fiscal/TISS no MVP. Detalhes: `docs/specs/2026-11-28-fase-5a-cobranca.md`.
 
 ### 4.6 Dashboard
 Visão para o administrador (recortes menores para recepção/profissional conforme permissão):
@@ -117,7 +118,7 @@ Visão para o administrador (recortes menores para recepção/profissional confo
 | **Agenda do dia/semana** | Calendário por profissional e especialidade, próximos atendimentos, horários vagos. |
 | **Operacionais** | Taxa de faltas e cancelamentos, taxa de ocupação da agenda, atendimentos por especialidade/profissional. |
 | **Pacientes** | Novos pacientes, retornos, abandono de tratamento/retenção. |
-| **Financeiros** | Faturamento por especialidade e profissional, particular vs convênio, valores a receber. |
+| **Financeiros** | Faturamento por especialidade e profissional, particular vs convênio, valores a receber (só particulares). |
 
 Filtros por período, especialidade e profissional.
 

@@ -17,6 +17,7 @@ import { createSeriesAction, previewSeriesAction, type SeriesFormState } from "@
 
 import { FormErrorBox, useFormAction } from "./form-action";
 import { PatientPicker } from "./patient-picker";
+import { PayerField } from "./payer-field";
 import { hasSkippedSummary, SeriesSection, SkippedSummary, useStalePreview } from "./series-section";
 
 /** Um profissional ATIVO que pode receber agendamento, com o que o formulário precisa dele. */
@@ -115,6 +116,8 @@ function CreateForm({
   const professional = professionals.find((candidate) => candidate.id === professionalId);
   const [serviceId, setServiceId] = useState(values?.serviceId ?? "");
   const service = professional?.services.find((candidate) => candidate.id === serviceId);
+  // O paciente escolhido no seletor (que guarda o id num campo oculto): a forma de atendimento precisa dele.
+  const [patientId, setPatientId] = useState<string | null>(null);
 
   // A duração que a pessoa digitou volta depois de um erro enquanto o serviço for o MESMO do envio;
   // trocou o serviço, vale a duração dele. A chave inclui o valor devolvido pelo servidor: sem isso
@@ -143,7 +146,7 @@ function CreateForm({
         <label htmlFor="appt-patient" className={LABEL}>
           Paciente
         </label>
-        <PatientPicker id="appt-patient" />
+        <PatientPicker id="appt-patient" onSelect={setPatientId} />
       </div>
 
       <div className={FIELD}>
@@ -210,6 +213,8 @@ function CreateForm({
           <p className={HELP}>Este profissional não tem serviço ativo cadastrado.</p>
         ) : null}
       </div>
+
+      <PayerField patientId={patientId} serviceId={service ? service.id : null} />
 
       <div className={FIELD}>
         <label htmlFor="appt-date" className={LABEL}>

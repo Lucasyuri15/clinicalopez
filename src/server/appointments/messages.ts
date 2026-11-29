@@ -16,6 +16,7 @@ export const FAILURE_MESSAGES: Record<AppointmentFailure | "generic", string> = 
   "conflict-professional": "O profissional já tem um atendimento nesse horário.",
   "conflict-patient": "O paciente já tem um atendimento nesse horário.",
   "nothing-fits": "Nenhuma das datas da série cabe na agenda. Veja a prévia e escolha outro dia ou horário.",
+  "no-price": "Este serviço não tem valor particular cadastrado. Peça ao administrador para cadastrar.",
   changed: "Este atendimento foi alterado por outra pessoa. Atualize a página.",
   "too-early": "Só é possível registrar Realizada ou Falta depois do início do atendimento.",
   "not-allowed": "Você não tem permissão para essa mudança.",

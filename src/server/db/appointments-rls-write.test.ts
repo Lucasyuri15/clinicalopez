@@ -399,7 +399,7 @@ describe.skipIf(!hasDb)("RLS da agenda: escrita, conflito e gatilho (integraçã
       });
     });
 
-    it("não se grava valor em atendimento antigo (42501), nem o profissional, nem se atualiza ou apaga", async () => {
+    it("não se grava valor em atendimento antigo (42501), nem o profissional, nem se troca a chave ou apaga", async () => {
       await shared.run(async ({ tx, ids, as, seed: s }) => {
         await as(ids.admin);
         // a6 já existia (criado antes desta transação) e não tem valor
@@ -408,7 +408,8 @@ describe.skipIf(!hasDb)("RLS da agenda: escrita, conflito e gatilho (integraçã
         expect(await attempt(tx, (x) => x.insert(appointmentPrices).values({ appointmentId: s.a6, priceCents: 1000 }))).toBe("42501");
         for (const who of [ids.admin, ids.reception, ids.professional]) {
           await as(who);
-          expect(await attempt(tx, (x) => x.update(appointmentPrices).set({ priceCents: 1 }).where(eq(appointmentPrices.appointmentId, s.a1)))).toBe("42501");
+          // a chave não muda para ninguém (privilégio de coluna); o valor só pelo gatilho da 0051 (billing-payer-rls.test.ts)
+          expect(await attempt(tx, (x) => x.update(appointmentPrices).set({ appointmentId: s.a3 }).where(eq(appointmentPrices.appointmentId, s.a1)))).toBe("42501");
           expect(await attempt(tx, (x) => x.delete(appointmentPrices).where(eq(appointmentPrices.appointmentId, s.a1)))).toBe("42501");
         }
       });

@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join, relative, sep } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
@@ -27,7 +27,8 @@ describe("guarda de importação do Storage", () => {
 
   it("só src/server/clinical e src/server/storage importam o Storage", () => {
     const outside = files(ROOT)
-      .map((file) => relative(ROOT, file))
+      // `relative` devolve `\` no Windows; as regras usam `/`.
+      .map((file) => relative(ROOT, file).split(sep).join("/"))
       .filter((rel) => !allowed(rel));
     const bad = outside.filter((rel) => IMPORT.test(readFileSync(join(ROOT, rel), "utf8")));
     expect(bad).toEqual([]);

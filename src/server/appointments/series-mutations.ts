@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, eq, gt, gte, inArray, lt, ne, notInArray } from "drizzle-orm";
+import { and, desc, eq, gt, gte, inArray, lt, ne, notInArray } from "drizzle-orm";
 
 import {
   classifyOccurrence,
@@ -11,16 +11,18 @@ import {
   type OccurrenceVerdict,
   type SeriesMember,
 } from "@/lib/appointments/series";
+import type { PayerChoice } from "@/lib/billing/methods";
 import { wallParts } from "@/lib/datetime";
 import type { TimeOffWindow } from "@/lib/schedule/availability";
 import { formatTime } from "@/lib/schedule/time";
 import type { WorkRange } from "@/lib/schedule/week";
 import { pgConstraintName, pgErrorCode } from "@/server/db/pg-error";
-import { appointmentSeries, appointments, professionalTimeOff, professionalWorkHours } from "@/server/db/schema";
+import { appointmentPrices, appointmentSeries, appointments, professionalTimeOff, professionalWorkHours } from "@/server/db/schema";
 import { withUser, type Tx } from "@/server/db/with-user";
 
 import {
   Abort,
+  activeInsuranceOf,
   guarded,
   insertOccurrence,
   linkPatient,
@@ -49,6 +51,8 @@ export type SeriesRequest = {
   professionalId: string;
   serviceId: string;
   occurrences: readonly Occurrence[];
+  /** Forma de atendimento; ausente = `default` (convênio ativo do paciente, senão particular). */
+  payer?: PayerChoice;
 };
 
 export type SeriesPreviewItem = { startsAt: Date; endsAt: Date; verdict: OccurrenceVerdict };
@@ -131,6 +135,25 @@ async function loadSeries(tx: Tx, seriesId: string) {
     .where(eq(appointmentSeries.id, seriesId));
   if (!row) throw new Abort("not-found");
   return row;
+}
+
+/**
+ * A forma de atendimento de uma renovação: a da sessão mais recente NÃO cancelada da série. Particular
+ * continua particular; convênio continua convênio só se for o convênio ativo do paciente hoje. Sem sessão
+ * aberta, sem linha de valor (legado) ou com outro convênio: o padrão (`default`).
+ */
+async function renewalPayer(tx: Tx, seriesId: string, patientId: string): Promise<PayerChoice> {
+  const [latest] = await tx
+    .select({ priced: appointmentPrices.appointmentId, insuranceId: appointmentPrices.insuranceId })
+    .from(appointments)
+    .leftJoin(appointmentPrices, eq(appointmentPrices.appointmentId, appointments.id))
+    .where(and(eq(appointments.seriesId, seriesId), ne(appointments.status, "cancelled")))
+    .orderBy(desc(appointments.startsAt))
+    .limit(1);
+  if (!latest?.priced) return "default";
+  if (latest.insuranceId === null) return "particular";
+  const insurance = await activeInsuranceOf(tx, patientId);
+  return insurance?.id === latest.insuranceId ? "insurance" : "default";
 }
 
 /**
@@ -228,7 +251,8 @@ export function previewRenewal(
 
 /**
  * Cria a série e as sessões que cabem, numa única transação: trava compartilhada da agenda do
- * profissional → confere profissional, serviço e paciente → série → sessões (valor copiado em cada uma)
+ * profissional → confere profissional, serviço e paciente e resolve quem paga (a mesma forma e o mesmo
+ * valor copiado em cada sessão; particular sem valor: `no-price`) → série → sessões
  * → vínculo paciente↔profissional. Nenhuma cabe: `nothing-fits` e nada fica para trás.
  */
 export function createSeries(user: AppointmentUser, input: SeriesRequest, now: Date = new Date()): Promise<SeriesResult> {
@@ -264,7 +288,8 @@ export function renewSeries(
       withUser(user, async (tx): Promise<SeriesResult> => {
         const identity = await loadSeries(tx, input.seriesId);
         await lockSchedule(tx, identity.professionalId);
-        const ctx = await loadBookingContext(tx, identity);
+        const payer = await renewalPayer(tx, input.seriesId, identity.patientId);
+        const ctx = await loadBookingContext(tx, { ...identity, payer });
 
         const placed = await placeSessions(tx, ctx, input.seriesId, input.occurrences, now);
         await linkPatient(tx, ctx);

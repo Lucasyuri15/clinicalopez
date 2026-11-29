@@ -58,7 +58,9 @@ describe.skipIf(!hasDb)("agendar a partir da lista de espera (integração, Supa
         (${ids.pA}, ${ids.svc}, 'physiotherapy'), (${ids.pA}, ${ids.svc2}, 'physiotherapy'),
         (${ids.pA}, ${ids.svcOnlyA}, 'physiotherapy'), (${ids.pB}, ${ids.svc}, 'physiotherapy'),
         (${ids.pB}, ${ids.svc2}, 'physiotherapy')`;
-      await owner`insert into public.service_prices (service_id, insurance_id, price_cents) values (${ids.svc}, null, 15000)`;
+      // O serviço "So da Ana" fica SEM valor particular de propósito (teste do `no-price`).
+      await owner`insert into public.service_prices (service_id, insurance_id, price_cents) values
+        (${ids.svc}, null, 15000), (${ids.svc2}, null, 20000)`;
       const pats = await owner`insert into public.patients (full_name, birth_date, deleted_at) values
         (${`${TAG} Paciente 1`}, '1990-05-10', null), (${`${TAG} Paciente 2`}, '1985-03-02', null),
         (${`${TAG} Paciente Removido`}, '1999-09-09', now()), (${`${TAG} Paciente Outro`}, '1970-01-01', null) returning id`;
@@ -161,6 +163,14 @@ describe.skipIf(!hasDb)("agendar a partir da lista de espera (integração, Supa
       appointment_id: appointmentId,
       closed_by: users.reception.userId,
     });
+  });
+
+  it("waitlist booking without particular price returns no-price (nothing saved, entry stays open)", async () => {
+    const id = await entry({ patientId: ids.p1, serviceId: ids.svcOnlyA });
+    expect(await book(id, "09:00")).toEqual({ ok: false, reason: "no-price" });
+    expect(await appointmentsOf(ids.p1)).toHaveLength(0);
+    expect(await owner`select 1 from public.patient_professionals where patient_id = ${ids.p1}`).toHaveLength(0);
+    expect(await entryRow(id)).toMatchObject({ status: "waiting", appointment_id: null });
   });
 
   it("a duração é a do SERVIÇO da espera (o pedido só traz o início)", async () => {

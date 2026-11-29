@@ -187,6 +187,43 @@ describe.skipIf(!hasDb)("séries: camada de dados (integração, Supabase dev)",
       expect(prices.every((row) => row.price_cents === 15000 && row.insurance_id === null)).toBe(true);
     });
 
+    it("create series stores payer on every session", async () => {
+      await reset();
+      const priceOfSeries = async (seriesId: string) =>
+        owner`select price_cents, insurance_id from public.appointment_prices where appointment_id in
+          (select id from public.appointments where series_id = ${seriesId})`;
+
+      // p1 tem convênio: "particular" grava o valor particular nas 4 sessões.
+      const particular = await createSeries(users.reception, request({ payer: "particular" }), NOW);
+      expect(particular.ok).toBe(true);
+      if (!particular.ok) return;
+      const own = await priceOfSeries(particular.seriesId);
+      expect(own).toHaveLength(4);
+      expect(own.every((row) => row.price_cents === 15000 && row.insurance_id === null)).toBe(true);
+
+      await reset();
+      const insured = await createSeries(users.reception, request({ payer: "insurance" }), NOW);
+      expect(insured.ok).toBe(true);
+      if (!insured.ok) return;
+      const covered = await priceOfSeries(insured.seriesId);
+      expect(covered).toHaveLength(4);
+      expect(covered.every((row) => row.price_cents === 10000 && row.insurance_id === ids.insurance)).toBe(true);
+    });
+
+    it("série particular sem valor, ou 'convênio' sem convênio ativo: recusa e não grava nada", async () => {
+      await reset();
+      const noPrice = await owner`update public.service_prices set deleted_at = now() where service_id = ${ids.svc} and insurance_id is null`;
+      try {
+        expect(noPrice.count).toBe(1);
+        expect(await createSeries(users.reception, request({ patientId: ids.p2 }), NOW)).toEqual({ ok: false, reason: "no-price" });
+        expect(await createSeries(users.reception, request({ payer: "particular" }), NOW)).toEqual({ ok: false, reason: "no-price" });
+      } finally {
+        await owner`update public.service_prices set deleted_at = null where service_id = ${ids.svc} and insurance_id is null`;
+      }
+      expect(await createSeries(users.reception, request({ patientId: ids.p2, payer: "insurance" }), NOW)).toEqual({ ok: false, reason: "denied" });
+      expect(await counts()).toEqual({ series: 0, appointments: 0, links: 0 });
+    });
+
     it("uma data em folga: grava as outras 3 e diz qual pulou e por quê", async () => {
       await reset();
       await owner`insert into public.professional_time_off (professional_id, starts_at, ends_at)
@@ -314,6 +351,76 @@ describe.skipIf(!hasDb)("séries: camada de dados (integração, Supabase dev)",
       expect(renewed.skipped.map((item) => [dayOf(item.startsAt), item.reason])).toEqual([["2031-11-10", "conflict-professional"]]);
       expect((await sessionsOf(created.seriesId)).map((row) => dayOf(row.starts_at))).toEqual(["2031-11-03", "2031-11-10", "2031-11-17", "2031-11-24"]);
       expect((await counts()).series).toBe(1);
+    });
+
+    it("renew inherits payer from latest session", async () => {
+      await reset();
+      // p1 tem convênio, mas a série é particular: a renovação continua particular.
+      const created = await createSeries(users.reception, request({ payer: "particular" }, mondays(2)), NOW);
+      expect(created.ok).toBe(true);
+      if (!created.ok) return;
+      const renewed = await renewSeries(users.reception, { seriesId: created.seriesId, occurrences: mondays(2, "2031-11-17") }, NOW);
+      expect(renewed.ok).toBe(true);
+      if (!renewed.ok) return;
+      const added = await owner`select price_cents, insurance_id from public.appointment_prices where appointment_id = any(${renewed.created.map((item) => item.id)})`;
+      expect(added).toHaveLength(2);
+      expect(added.every((row) => row.price_cents === 15000 && row.insurance_id === null)).toBe(true);
+
+      // Série do convênio: a renovação continua no convênio.
+      await reset();
+      const covered = await createSeries(users.reception, request({ payer: "insurance" }, mondays(2)), NOW);
+      expect(covered.ok).toBe(true);
+      if (!covered.ok) return;
+      const more = await renewSeries(users.reception, { seriesId: covered.seriesId, occurrences: mondays(2, "2031-11-17") }, NOW);
+      expect(more.ok).toBe(true);
+      if (!more.ok) return;
+      const insured = await owner`select price_cents, insurance_id from public.appointment_prices where appointment_id = any(${more.created.map((item) => item.id)})`;
+      expect(insured.every((row) => row.price_cents === 10000 && row.insurance_id === ids.insurance)).toBe(true);
+    });
+
+    it("renew reads the latest NON-cancelled session; a session without a price row (legacy) means default", async () => {
+      await reset();
+      // p1 tem convênio ativo (o padrão seria o convênio); a série é particular.
+      const created = await createSeries(users.reception, request({ payer: "particular" }, mondays(2)), NOW);
+      expect(created.ok).toBe(true);
+      if (!created.ok) return;
+      const latest = (await sessionsOf(created.seriesId)).at(-1)!;
+      const priceOfRenewal = async (occurrences: ReturnType<typeof mondays>) => {
+        const renewed = await renewSeries(users.reception, { seriesId: created.seriesId, occurrences }, NOW);
+        expect(renewed.ok).toBe(true);
+        if (!renewed.ok) return undefined;
+        return (await owner`select price_cents, insurance_id from public.appointment_prices where appointment_id = ${renewed.created[0]!.id}`)[0];
+      };
+
+      // A mais recente (11-10) sem linha de valor E cancelada: vale a anterior (particular).
+      await owner`delete from public.appointment_prices where appointment_id = ${latest.id}`;
+      await owner`update public.appointments set status = 'cancelled', cancel_reason = '[teste]' where id = ${latest.id}`;
+      expect(await priceOfRenewal(mondays(1, "2031-11-17"))).toMatchObject({ price_cents: 15000, insurance_id: null });
+
+      // Agora a mais recente aberta é a de 11-17; sem a linha de valor dela, vale o padrão (convênio ativo do p1).
+      const sessions = await sessionsOf(created.seriesId);
+      const newest = sessions.at(-1)!;
+      expect(dayOf(newest.starts_at)).toBe("2031-11-17");
+      await owner`delete from public.appointment_prices where appointment_id = ${newest.id}`;
+      expect(await priceOfRenewal(mondays(1, "2031-11-24"))).toMatchObject({ price_cents: 10000, insurance_id: ids.insurance });
+    });
+
+    it("renew falls back to default when that insurance is no longer active", async () => {
+      await reset();
+      const created = await createSeries(users.reception, request({ payer: "insurance" }, mondays(2)), NOW);
+      expect(created.ok).toBe(true);
+      if (!created.ok) return;
+      await owner`update public.insurances set active = false where id = ${ids.insurance}`;
+      try {
+        const renewed = await renewSeries(users.reception, { seriesId: created.seriesId, occurrences: mondays(2, "2031-11-17") }, NOW);
+        expect(renewed.ok).toBe(true);
+        if (!renewed.ok) return;
+        const added = await owner`select price_cents, insurance_id from public.appointment_prices where appointment_id = any(${renewed.created.map((item) => item.id)})`;
+        expect(added).toHaveLength(2);
+        expect(added.every((row) => row.price_cents === 15000 && row.insurance_id === null)).toBe(true);
+      } finally {
+        await owner`update public.insurances set active = true where id = ${ids.insurance}`;
+      }
     });
 
     it("série inexistente devolve 'not-found'", async () => {

@@ -1,7 +1,8 @@
 import "server-only";
 
-import { and, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, lt, sql } from "drizzle-orm";
 
+import type { PayerChoice } from "@/lib/billing/methods";
 import type { Specialty } from "@/lib/catalog/labels";
 import { checkSlot, type SlotReason } from "@/lib/schedule/availability";
 import type { WorkRange } from "@/lib/schedule/week";
@@ -40,6 +41,7 @@ import type { AppointmentUser } from "./queries";
  *  - `conflict-professional` / `conflict-patient`: o BANCO recusou a sobreposição (exclusão), sem
  *    revelar o outro atendimento;
  *  - `nothing-fits`: nenhuma data de uma série cabe (nada é gravado);
+ *  - `no-price`: atendimento particular de um serviço sem valor particular cadastrado (nada é gravado);
  *  - `changed`: o atendimento já não está nesse estado (outra pessoa mudou antes); `too-early`:
  *    Realizada/Falta só depois do início; `not-allowed`: o papel não pode essa mudança;
  *  - `denied`: o banco recusou (sem permissão, valor inválido...); `busy`: deadlock/serialização,
@@ -55,6 +57,7 @@ export type AppointmentFailure =
   | "conflict-professional"
   | "conflict-patient"
   | "nothing-fits"
+  | "no-price"
   | "changed"
   | "too-early"
   | "not-allowed"
@@ -168,38 +171,47 @@ export async function assertSlot(tx: Tx, professionalId: string, startsAt: Date,
 }
 
 /**
- * O valor a COPIAR do serviço: o do convênio do paciente (se ele tem convênio ativo e o serviço tem
- * valor para esse convênio), senão o particular; sem nenhum dos dois, sem valor.
+ * O convênio do cadastro do paciente, só se ainda vale (ativo e não removido); senão `null`. É a
+ * ÚNICA regra do "padrão" da forma de atendimento: `resolvePayer` e as opções da tela partem dela.
  */
-async function resolvePrice(
-  tx: Tx,
-  serviceId: string,
-  patientId: string,
-): Promise<{ priceCents: number; insuranceId: string | null } | null> {
-  const [priv] = await tx
-    .select({ insuranceId: patientPrivate.insuranceId })
+export async function activeInsuranceOf(tx: Tx, patientId: string): Promise<{ id: string; name: string } | null> {
+  const [row] = await tx
+    .select({ id: insurances.id, name: insurances.name })
     .from(patientPrivate)
-    .where(eq(patientPrivate.patientId, patientId));
-  let insuranceId: string | null = null;
-  if (priv?.insuranceId) {
-    const [insurance] = await tx
-      .select({ id: insurances.id })
-      .from(insurances)
-      .where(and(eq(insurances.id, priv.insuranceId), isNull(insurances.deletedAt), eq(insurances.active, true)));
-    insuranceId = insurance?.id ?? null;
-  }
-  const rows = await tx
-    .select({ insuranceId: servicePrices.insuranceId, priceCents: servicePrices.priceCents })
+    .innerJoin(insurances, eq(insurances.id, patientPrivate.insuranceId))
+    .where(and(eq(patientPrivate.patientId, patientId), isNull(insurances.deletedAt), eq(insurances.active, true)));
+  return row ?? null;
+}
+
+/** Quem paga o atendimento e o valor a COPIAR do serviço (nulo só no convênio sem valor cadastrado). */
+export type Payer = { insuranceId: string | null; priceCents: number | null };
+
+/**
+ * Resolve quem paga e o valor a copiar. `default`: o convênio do cadastro se ativo, senão o particular.
+ * `insurance` sem convênio ativo: `denied`. Particular sem valor cadastrado: `no-price` (nada se agenda
+ * sem saber quanto cobrar). Convênio sem valor: `priceCents` nulo. NUNCA cai do convênio para o particular.
+ */
+export async function resolvePayer(
+  tx: Tx,
+  input: { serviceId: string; patientId: string; choice: PayerChoice },
+): Promise<Payer> {
+  const insurance = await activeInsuranceOf(tx, input.patientId);
+  const useInsurance = input.choice === "default" ? insurance !== null : input.choice === "insurance";
+  if (useInsurance && !insurance) throw new Abort("denied");
+
+  const [row] = await tx
+    .select({ priceCents: servicePrices.priceCents })
     .from(servicePrices)
     .where(
       and(
-        eq(servicePrices.serviceId, serviceId),
+        eq(servicePrices.serviceId, input.serviceId),
         isNull(servicePrices.deletedAt),
-        insuranceId ? or(isNull(servicePrices.insuranceId), eq(servicePrices.insuranceId, insuranceId)) : isNull(servicePrices.insuranceId),
+        useInsurance ? eq(servicePrices.insuranceId, insurance!.id) : isNull(servicePrices.insuranceId),
       ),
     );
-  const chosen = (insuranceId && rows.find((row) => row.insuranceId === insuranceId)) || rows.find((row) => row.insuranceId === null);
-  return chosen ? { priceCents: chosen.priceCents, insuranceId: chosen.insuranceId } : null;
+  if (useInsurance) return { insuranceId: insurance!.id, priceCents: row?.priceCents ?? null };
+  if (!row) throw new Abort("no-price");
+  return { insuranceId: null, priceCents: row.priceCents };
 }
 
 /** O que uma reserva precisa saber antes de gravar (lido UMA vez e reaproveitado por cada sessão de uma série). */
@@ -208,18 +220,18 @@ export type BookingContext = {
   patientId: string;
   serviceId: string;
   specialty: typeof professionals.$inferSelect.specialty;
-  /** O valor a copiar do serviço (convênio do paciente, senão o particular, senão nenhum). */
-  price: { priceCents: number; insuranceId: string | null } | null;
+  /** Quem paga e o valor a copiar; `null` só nas prévias (`{ price: false }`), que não gravam. */
+  payer: Payer | null;
 };
 
 /**
- * Confere profissional ativo, serviço oferecido e ativo, e paciente (nesta ordem) e resolve o valor a
- * copiar. Devolve o contexto da reserva ou lança `Abort` (`not-found`, `service-not-offered`). Quem
- * chama já tomou a trava da agenda do profissional.
+ * Confere profissional ativo, serviço oferecido e ativo, e paciente (nesta ordem) e resolve quem paga.
+ * Devolve o contexto da reserva ou lança `Abort` (`not-found`, `service-not-offered`, `denied`,
+ * `no-price`). Quem chama já tomou a trava da agenda do profissional.
  */
 export async function loadBookingContext(
   tx: Tx,
-  input: { patientId: string; professionalId: string; serviceId: string },
+  input: { patientId: string; professionalId: string; serviceId: string; payer?: PayerChoice },
   options: { price?: boolean } = {},
 ): Promise<BookingContext> {
   const [professional] = await tx
@@ -249,13 +261,16 @@ export async function loadBookingContext(
   if (!patient) throw new Abort("not-found");
 
   // A prévia só informa e não grava: dispensa a leitura do valor (3 idas ao banco a menos).
-  const price = options.price === false ? null : await resolvePrice(tx, input.serviceId, input.patientId);
+  const payer =
+    options.price === false
+      ? null
+      : await resolvePayer(tx, { serviceId: input.serviceId, patientId: input.patientId, choice: input.payer ?? "default" });
   return {
     professionalId: input.professionalId,
     patientId: input.patientId,
     serviceId: input.serviceId,
     specialty: professional.specialty,
-    price,
+    payer,
   };
 }
 
@@ -283,8 +298,8 @@ export async function insertOccurrence(
     .returning({ id: appointments.id });
   if (!row) throw new Abort("denied");
 
-  if (ctx.price) {
-    await tx.insert(appointmentPrices).values({ appointmentId: row.id, priceCents: ctx.price.priceCents, insuranceId: ctx.price.insuranceId });
+  if (ctx.payer) {
+    await tx.insert(appointmentPrices).values({ appointmentId: row.id, priceCents: ctx.payer.priceCents, insuranceId: ctx.payer.insuranceId });
   }
   return row.id;
 }
@@ -303,7 +318,7 @@ export async function linkPatient(tx: Tx, ctx: Pick<BookingContext, "patientId" 
  */
 export function createAppointment(
   user: AppointmentUser,
-  input: { patientId: string; professionalId: string; serviceId: string; startsAt: Date; endsAt: Date },
+  input: { patientId: string; professionalId: string; serviceId: string; startsAt: Date; endsAt: Date; payer?: PayerChoice },
   now: Date = new Date(),
 ): Promise<AppointmentResult> {
   return guarded(

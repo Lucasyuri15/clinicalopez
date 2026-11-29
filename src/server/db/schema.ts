@@ -694,14 +694,76 @@ export const appointmentPrices = pgTable(
     appointmentId: uuid("appointment_id")
       .primaryKey()
       .references(() => appointments.id, { onDelete: "restrict" }),
-    priceCents: integer("price_cents").notNull(),
+    /** Nulo só quando há convênio sem valor cadastrado; o particular sempre tem valor (CHECK). */
+    priceCents: integer("price_cents"),
     /** O convênio do valor copiado; nulo = particular. */
     insuranceId: uuid("insurance_id").references(() => insurances.id, { onDelete: "restrict" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     check("appointment_prices_price_check", sql`${table.priceCents} between 0 and 10000000`),
+    check(
+      "appointment_prices_particular_price_check",
+      sql`${table.insuranceId} is not null or ${table.priceCents} is not null`,
+    ),
     index("appointment_prices_insurance_idx").on(table.insuranceId),
+  ],
+).enableRLS();
+
+/**
+ * Pagamento de atendimento particular (Fase 5A): um VALENDO por atendimento (nem desfeito, nem devolvido,
+ * nem levado adiante por uma transferência viva: regra do gatilho de insert). Dinheiro em centavos.
+ * Desfazer (`undone_*`, erro de lançamento) e devolver (`refunded_*`, devolução ao paciente) são fins
+ * excludentes. `transferred_from` aponta o pagamento de origem quando o
+ * valor foi levado de um atendimento cancelado para outro. Sem DELETE para ninguém. Sem política para o
+ * profissional: ele nunca vê pagamento nem sabe que há cobrança.
+ */
+export const appointmentPayments = pgTable(
+  "appointment_payments",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    appointmentId: uuid("appointment_id")
+      .notNull()
+      .references(() => appointments.id, { onDelete: "restrict" }),
+    amountCents: integer("amount_cents").notNull(),
+    method: text("method").notNull(),
+    paidOn: date("paid_on", { mode: "string" }).notNull(),
+    transferredFrom: uuid("transferred_from").references((): AnyPgColumn => appointmentPayments.id, {
+      onDelete: "restrict",
+    }),
+    createdBy: uuid("created_by")
+      .default(sql`auth.uid()`)
+      .references(() => profiles.id, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    undoneAt: timestamp("undone_at", { withTimezone: true }),
+    undoneBy: uuid("undone_by").references(() => profiles.id, { onDelete: "restrict" }),
+    refundedOn: date("refunded_on", { mode: "string" }),
+    refundedAt: timestamp("refunded_at", { withTimezone: true }),
+    refundedBy: uuid("refunded_by").references(() => profiles.id, { onDelete: "restrict" }),
+  },
+  (table) => [
+    check("appointment_payments_amount_check", sql`${table.amountCents} between 1 and 10000000`),
+    check(
+      "appointment_payments_method_check",
+      sql`${table.method} in ('cash', 'pix', 'debit_card', 'credit_card')`,
+    ),
+    check("appointment_payments_paid_on_check", sql`${table.paidOn} between '2000-01-01' and '2100-12-31'`),
+    check("appointment_payments_undone_check", sql`(${table.undoneAt} is null) = (${table.undoneBy} is null)`),
+    check(
+      "appointment_payments_refunded_check",
+      sql`(${table.refundedAt} is null) = (${table.refundedBy} is null) and (${table.refundedAt} is null) = (${table.refundedOn} is null)`,
+    ),
+    // No máximo um fim: ou foi desfeito, ou foi devolvido.
+    check("appointment_payments_one_end_check", sql`${table.undoneAt} is null or ${table.refundedAt} is null`),
+    check("appointment_payments_transfer_self_check", sql`${table.transferredFrom} is distinct from ${table.id}`),
+    // "Um pagamento valendo por atendimento" é do gatilho de insert (0047), não de índice único: a origem
+    // de uma transferência continua aberta no atendimento antigo e este pode voltar a ser cobrado.
+    index("appointment_payments_appointment_idx").on(table.appointmentId),
+    // Uma origem só alimenta um destino vivo.
+    uniqueIndex("appointment_payments_transfer_uq")
+      .on(table.transferredFrom)
+      .where(sql`${table.transferredFrom} is not null and ${table.undoneAt} is null`),
+    index("appointment_payments_paid_on_idx").on(table.paidOn),
   ],
 ).enableRLS();
 
